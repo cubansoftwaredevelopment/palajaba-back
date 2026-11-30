@@ -143,6 +143,7 @@ class PlatformSettingsPublic(BaseModel):
     renewal_contact_phone: str | None = None
     transaction_fee_percent: float = 0
     qvapay_plan_discount_percent: float = 0
+    notice_sms_unit_price_usd: float = Field(default=0.1, ge=0)
     plan_prices: PlanPricesSettings = Field(default_factory=default_plan_prices)
     plugin_prices: PluginPrices = Field(default_factory=PluginPrices)
     advertising_prices: AdvertisingPricesSettings = Field(
@@ -157,6 +158,7 @@ class PlatformSettingsUpdate(BaseModel):
     renewal_contact_phone: str | None = None
     transaction_fee_percent: float | None = Field(default=None, ge=0, le=100)
     qvapay_plan_discount_percent: float | None = Field(default=None, ge=0, le=100)
+    notice_sms_unit_price_usd: float | None = Field(default=None, ge=0)
     plan_prices: PlanPricesSettings | None = None
     plugin_prices: PluginPrices | None = None
     advertising_prices: AdvertisingPricesSettings | None = None

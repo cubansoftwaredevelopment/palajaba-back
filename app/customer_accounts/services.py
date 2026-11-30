@@ -1,3 +1,4 @@
+import asyncio
 from datetime import date, datetime, timedelta, timezone
 import uuid
 from typing import Any
@@ -19,7 +20,8 @@ from app.database import (
     get_orders_collection,
     get_registrations_collection,
 )
-from app.notifications.otp_manager import OTP_EXPIRES_IN_SECONDS, send_otp, verify_otp
+from app.notifications.otp_manager import OTP_EXPIRES_IN_SECONDS, send_custom_sms, send_otp, verify_otp
+from app.customer_accounts import store_sms_service
 from app.platform_terms import acceptance_record, stored_acceptance
 from app.catalogs.media_storage import read_image_upload, remove_image, store_image
 from app.marketplace.utils import _search_text_filter
@@ -822,10 +824,31 @@ async def send_store_customer_notice(seller_id: str, payload: StoreCustomerNotic
 
     customers = await get_customers_collection().find(
         {"_id": {"$in": [allowed[item] for item in target_ids]}},
-        {"_id": 1},
+        {"_id": 1, "phone": 1},
     ).to_list(length=None)
     if not customers:
         raise HTTPException(status_code=400, detail="No hay clientes para recibir el aviso.")
+
+    sms_sent = 0
+    if payload.send_sms:
+        sms_needed = await store_sms_service.count_sms_recipients(customers)
+        if sms_needed < 1:
+            raise HTTPException(
+                status_code=400,
+                detail="Ningún cliente seleccionado tiene un teléfono móvil cubano válido para SMS.",
+            )
+        credits = int(seller.get("customer_notice_sms_credits") or 0)
+        if credits < sms_needed:
+            raise HTTPException(
+                status_code=402,
+                detail=f"Necesitas {sms_needed} SMS y tienes {credits}. Compra más SMS en la pestaña Avisos.",
+            )
+        claimed = await get_registrations_collection().find_one_and_update(
+            {"_id": seller_oid, "customer_notice_sms_credits": {"$gte": sms_needed}},
+            {"$inc": {"customer_notice_sms_credits": -sms_needed}},
+        )
+        if not claimed:
+            raise HTTPException(status_code=409, detail="No hay SMS suficientes. Actualiza la página e inténtalo de nuevo.")
 
     store_name = str(seller.get("store_name") or "Tu tienda").strip() or "Tu tienda"
     store_logo = seller.get("profile_photo_url") or None
@@ -869,7 +892,50 @@ async def send_store_customer_notice(seller_id: str, payload: StoreCustomerNotic
                 "read_at": None,
             },
         )
-    return {"sent_count": len(documents)}
+
+    if payload.send_sms:
+        phones_by_customer = {
+            str(customer["_id"]): store_sms_service._phone_e164_cuba(customer.get("phone"))
+            for customer in customers
+        }
+        sms_body = store_sms_service.build_store_notice_sms_body(
+            store_name=store_name,
+            title=payload.title,
+            content=payload.content,
+        )
+        seen_phones: set[str] = set()
+        for index, customer in enumerate(customers):
+            phone = phones_by_customer.get(str(customer["_id"]))
+            if not phone or phone in seen_phones:
+                continue
+            seen_phones.add(phone)
+            if index:
+                await asyncio.sleep(0.7)
+            try:
+                await send_custom_sms(phone_e164=phone, message=sms_body)
+                sms_sent += 1
+            except Exception:
+                continue
+        refund = max(0, sms_needed - sms_sent)
+        if refund:
+            await get_registrations_collection().update_one(
+                {"_id": seller_oid},
+                {"$inc": {"customer_notice_sms_credits": refund}},
+            )
+
+    remaining = None
+    if payload.send_sms:
+        refreshed = await get_registrations_collection().find_one(
+            {"_id": seller_oid},
+            {"customer_notice_sms_credits": 1},
+        )
+        remaining = int((refreshed or {}).get("customer_notice_sms_credits") or 0)
+
+    return {
+        "sent_count": len(documents),
+        "sms_sent": sms_sent,
+        "sms_credits_remaining": remaining,
+    }
 
 
 async def list_store_customer_notices(

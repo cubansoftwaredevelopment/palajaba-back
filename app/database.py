@@ -38,6 +38,7 @@ async def connect_to_mongo():
     from app.exchange_rates.service import ensure_exchange_rates_indexes, ensure_exchange_rates_ready
     from app.advertising.service import ensure_advertising_indexes
     from app.payments.subscription_service import ensure_subscription_qvapay_indexes
+    from app.customer_accounts.store_sms_service import ensure_store_sms_purchase_indexes
     from app.admin.service import ensure_platform_settings_indexes
     from app.banners.service import ensure_banner_indexes
     from app.auth.seller_profile import ensure_uploads_dir
@@ -54,6 +55,7 @@ async def connect_to_mongo():
     await ensure_platform_settings_indexes()
     await ensure_advertising_indexes()
     await ensure_subscription_qvapay_indexes()
+    await ensure_store_sms_purchase_indexes()
     await ensure_banner_indexes()
     from app.app_releases.service import ensure_app_release_indexes
 
@@ -293,6 +295,12 @@ def get_subscription_qvapay_purchases_collection() -> AsyncIOMotorCollection:
     if db is None:
         raise RuntimeError("MongoDB no está conectado")
     return db["subscription_qvapay_purchases"]
+
+
+def get_store_sms_purchases_collection() -> AsyncIOMotorCollection:
+    if db is None:
+        raise RuntimeError("MongoDB no está conectado")
+    return db["store_sms_purchases"]
 
 
 def get_seller_devices_collection() -> AsyncIOMotorCollection:

@@ -177,10 +177,17 @@ def _document_to_public(doc: dict[str, Any] | None) -> PlatformSettingsPublic:
     except (TypeError, ValueError):
         plan_discount = 0.0
     plan_discount = min(100.0, max(0.0, plan_discount))
+    raw_sms = doc.get("notice_sms_unit_price_usd")
+    try:
+        sms_unit = float(raw_sms) if raw_sms is not None else 0.1
+    except (TypeError, ValueError):
+        sms_unit = 0.1
+    sms_unit = max(0.0, sms_unit)
     return PlatformSettingsPublic(
         renewal_contact_phone=phone if isinstance(phone, str) and phone else None,
         transaction_fee_percent=fee_percent,
         qvapay_plan_discount_percent=plan_discount,
+        notice_sms_unit_price_usd=sms_unit,
         plan_prices=parse_plan_prices(doc.get("plan_prices")),
         plugin_prices=PluginPrices.model_validate(parse_plugin_prices(doc.get("plugin_prices"))),
         advertising_prices=parse_advertising_prices(doc.get("advertising_prices")),
@@ -225,6 +232,8 @@ async def update_platform_settings(payload: PlatformSettingsUpdate) -> PlatformS
         updates["transaction_fee_percent"] = float(payload.transaction_fee_percent)
     if payload.qvapay_plan_discount_percent is not None:
         updates["qvapay_plan_discount_percent"] = float(payload.qvapay_plan_discount_percent)
+    if payload.notice_sms_unit_price_usd is not None:
+        updates["notice_sms_unit_price_usd"] = float(payload.notice_sms_unit_price_usd)
     if payload.plan_prices is not None:
         updates["plan_prices"] = payload.plan_prices.model_dump()
     if payload.plugin_prices is not None:

@@ -205,6 +205,7 @@ class StoreCustomerNoticeRequest(BaseModel):
     content: str = Field(..., min_length=2, max_length=500)
     all_customers: bool = False
     customer_ids: list[str] = Field(default_factory=list, max_length=100)
+    send_sms: bool = False
 
     @field_validator("title", "content")
     @classmethod
@@ -225,5 +226,9 @@ class StoreCustomerNoticeRequest(BaseModel):
             raise ValueError("Elige todos los clientes o al menos uno.")
         self.customer_ids = seen
         return self
+
+
+class StoreSmsPurchaseRequest(BaseModel):
+    quantity: int = Field(..., ge=1, le=100)
 
 

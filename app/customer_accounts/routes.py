@@ -31,7 +31,9 @@ from .schema import (
     CustomerPublic,
     CustomerRegisterRequest,
     StoreCustomerNoticeRequest,
+    StoreSmsPurchaseRequest,
 )
+from . import store_sms_service
 
 router = APIRouter(prefix="/api/customers", tags=["customers"])
 
@@ -306,3 +308,30 @@ async def send_store_customer_notice(
     seller_payload: dict = Depends(require_seller),
 ):
     return await services.send_store_customer_notice(seller_payload["seller_id"], payload)
+
+
+@router.get("/store/notice-sms")
+async def get_store_notice_sms(seller_payload: dict = Depends(require_seller)):
+    return await store_sms_service.get_seller_sms_balance(seller_payload["seller_id"])
+
+
+@router.post("/store/notice-sms/purchases")
+async def create_store_notice_sms_purchase(
+    payload: StoreSmsPurchaseRequest,
+    seller_payload: dict = Depends(require_seller),
+):
+    return await store_sms_service.create_sms_purchase(
+        seller_id=seller_payload["seller_id"],
+        quantity=payload.quantity,
+    )
+
+
+@router.get("/store/notice-sms/purchases/{purchase_id}")
+async def get_store_notice_sms_purchase(
+    purchase_id: str,
+    seller_payload: dict = Depends(require_seller),
+):
+    return await store_sms_service.get_sms_purchase(
+        seller_id=seller_payload["seller_id"],
+        purchase_id=purchase_id,
+    )

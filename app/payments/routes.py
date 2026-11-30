@@ -7,6 +7,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 
 from app.advertising.service import mark_advertising_paid
+from app.customer_accounts.store_sms_service import mark_store_sms_invoice_paid
 from app.payments.qvapay import verify_webhook_signature
 from app.payments import refunds as refund_service
 from app.payments import service
@@ -71,6 +72,12 @@ async def qvapay_webhook(request: Request):
         )
     if not handled:
         handled = await mark_advertising_paid(
+            remote_id=remote_id,
+            transaction_uuid=transaction_uuid,
+            status_value=status_value,
+        )
+    if not handled:
+        handled = await mark_store_sms_invoice_paid(
             remote_id=remote_id,
             transaction_uuid=transaction_uuid,
             status_value=status_value,
