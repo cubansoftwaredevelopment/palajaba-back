@@ -11,13 +11,26 @@ from fastapi import HTTPException
 from app.account_sync.compare import as_iso, newest, section_clock, section_verdict, verdicts_for
 from app.database import (
     get_catalog_products_collection,
+    get_gestores_collection,
+    get_mensajeros_collection,
     get_notifications_collection,
     get_orders_collection,
     get_registrations_collection,
 )
 from app.utils.datetime import to_utc_naive, utc_now
 
-SECTIONS = ("perfil", "catalogo", "pedidos", "clientes", "avisos", "estadisticas")
+SECTIONS = (
+    "perfil",
+    "catalogo",
+    "pedidos",
+    "clientes",
+    "avisos",
+    "estadisticas",
+    "gestores",
+    "mensajeros",
+    "banners",
+    "descuentos",
+)
 
 
 def _now() -> datetime:
@@ -55,6 +68,16 @@ async def server_dates(seller_id: str) -> dict[str, datetime | None]:
     orders = await _latest(get_orders_collection(), seller_match)
     products = await _latest(get_catalog_products_collection(), {**seller_match, "deleted_at": {"$exists": False}})
     notices = await _latest(get_notifications_collection(), seller_match)
+    gestores = await _latest(get_gestores_collection(), seller_match)
+    mensajeros = await _latest(get_mensajeros_collection(), seller_match)
+    discounts = await _latest(
+        get_catalog_products_collection(),
+        {**seller_match, "deleted_at": {"$exists": False}, "discount_percent": {"$gt": 0}},
+    )
+    banners = section_clock(doc, "banners")
+    if banners is None and doc.get("store_banners"):
+        updated = doc.get("updated_at")
+        banners = to_utc_naive(updated) if isinstance(updated, datetime) else None
     return {
         "perfil": _fallback(doc, "perfil"),
         "catalogo": newest(section_clock(doc, "catalogo"), products),
@@ -62,6 +85,10 @@ async def server_dates(seller_id: str) -> dict[str, datetime | None]:
         "clientes": newest(section_clock(doc, "clientes"), orders),
         "avisos": newest(section_clock(doc, "avisos"), notices),
         "estadisticas": newest(section_clock(doc, "estadisticas"), orders),
+        "gestores": newest(section_clock(doc, "gestores"), gestores),
+        "mensajeros": newest(section_clock(doc, "mensajeros"), mensajeros),
+        "banners": banners,
+        "descuentos": newest(section_clock(doc, "descuentos"), discounts),
     }
 
 

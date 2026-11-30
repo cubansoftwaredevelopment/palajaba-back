@@ -235,6 +235,14 @@ class AccountSyncE2ETests(unittest.TestCase):
             self.assertEqual(pushed.status_code, 200, pushed.text)
             stale = client.post("/api/auth/me/sync", headers=seller_headers, json={"perfil": older})
             self.assertIs(stale.json()["perfil"], False)
+            # Gestores y mensajeros existen en el servidor: sin fecha local hay que bajarlos.
+            # Portadas y descuentos no tienen datos, así que no hay nada que comparar.
+            opened = client.post("/api/auth/me/sync", headers=seller_headers, json={})
+            self.assertEqual(opened.status_code, 200, opened.text)
+            self.assertIs(opened.json()["gestores"], False)
+            self.assertIs(opened.json()["mensajeros"], False)
+            self.assertIsNone(opened.json()["banners"])
+            self.assertIsNone(opened.json()["descuentos"])
 
             # 3. Gestor: fecha mayor -> true y se guardan los productos elegidos.
             gestor = client.post("/api/gestores/me/sync", headers=gestor_headers, json={"productos": newer})
