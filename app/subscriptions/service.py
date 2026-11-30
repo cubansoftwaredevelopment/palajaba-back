@@ -39,7 +39,7 @@ MENSAJEROS_PLAN_REQUIRED_MESSAGE = (
     "Los mensajeros están disponibles en el plan Prueba y en los planes Pro y Premium."
 )
 STORE_BANNERS_PLAN_REQUIRED_MESSAGE = (
-    "Los banners de tienda están disponibles en el plan Prueba y en los planes Pro y Premium."
+    "Las portadas de tienda están disponibles en el plan Prueba y en los planes Pro y Premium."
 )
 CATALOG_THEME_PLAN_REQUIRED_MESSAGE = (
     "La personalización del catálogo está disponible en el plan Premium."

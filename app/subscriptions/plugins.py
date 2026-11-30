@@ -43,7 +43,7 @@ PLUGIN_LABELS = {
     "manual_orders": "Pedidos manuales",
     "statistics": "Estadísticas",
     "discounts": "Descuentos",
-    "banners": "Banners",
+    "banners": "Portadas",
 }
 
 DEFAULT_PLUGIN_PRICES_USD = {

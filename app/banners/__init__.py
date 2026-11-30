@@ -1,1 +1,1 @@
-"""Banners del marketplace, públicos y de administración."""
+"""Portadas del marketplace, públicas y de administración."""

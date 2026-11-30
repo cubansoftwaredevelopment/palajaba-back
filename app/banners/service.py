@@ -20,7 +20,7 @@ def _object_id_or_404(banner_id: str) -> ObjectId:
     except InvalidId as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Banner no encontrado.",
+            detail="Portada no encontrada.",
         ) from exc
 
 
@@ -177,7 +177,7 @@ async def _get_banner_or_404(banner_id: str) -> dict[str, Any]:
     if doc is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Banner no encontrado.",
+            detail="Portada no encontrada.",
         )
     return doc
 
@@ -291,4 +291,4 @@ async def delete_banner(banner_id: str) -> dict[str, Any]:
     object_id = doc["_id"]
     await remove_image(doc.get("image_url"), public_id=doc.get("public_id"))
     await get_marketplace_banners_collection().delete_one({"_id": object_id})
-    return {"id": str(object_id), "message": "Banner eliminado."}
+    return {"id": str(object_id), "message": "Portada eliminada."}

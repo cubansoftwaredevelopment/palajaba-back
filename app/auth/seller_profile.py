@@ -650,7 +650,7 @@ async def delete_store_banner(seller_id: str, banner_id: str) -> SellerPublic:
     if target is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="No encontramos ese banner.",
+            detail="No encontramos esa portada.",
         )
 
     remaining = [banner for banner in banners if banner["id"] != banner_id]
@@ -681,7 +681,7 @@ async def set_store_banner_active(
     if target is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="No encontramos ese banner.",
+            detail="No encontramos esa portada.",
         )
 
     target["is_active"] = payload.is_active

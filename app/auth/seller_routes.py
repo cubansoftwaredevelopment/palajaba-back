@@ -71,8 +71,8 @@ async def upload_store_banner(
         try:
             await notify_seller_devices(
                 seller_payload["seller_id"],
-                "Banner recibido",
-                "Ya guardamos el banner de tu tienda.",
+                "Portada recibida",
+                "Ya guardamos la portada de tu tienda.",
                 kind="store_banner",
             )
         except Exception:

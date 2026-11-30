@@ -16,21 +16,21 @@ ADVERTISING_PLAN_CATALOG = (
         "name": "10 días",
         "eyebrow": "Plan 1",
         "recommended": False,
-        "features": ["Banner 10 días", "1 reel", "1 post", "2 historias"],
+        "features": ["Portada 10 días", "1 reel", "1 post", "2 historias"],
     },
     {
         "id": "ads-20",
         "name": "20 días",
         "eyebrow": "Plan 2",
         "recommended": True,
-        "features": ["Banner 20 días", "2 reels", "1 post", "3 historias"],
+        "features": ["Portada 20 días", "2 reels", "1 post", "3 historias"],
     },
     {
         "id": "ads-30",
         "name": "30 días",
         "eyebrow": "Plan 3",
         "recommended": False,
-        "features": ["Banner 30 días", "2 reels", "2 posts", "4 historias"],
+        "features": ["Portada 30 días", "2 reels", "2 posts", "4 historias"],
     },
 )
 
