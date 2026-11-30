@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.database import close_mongo_connection, connect_to_mongo
+from app.idempotency import idempotency_middleware
 from app.live.routes import router as live_router
 from app.notifications.routes import router as notifications_router
 from app.auth.routes import router as account_router
@@ -66,6 +67,8 @@ app = FastAPI(
     max_body_size=40 * 1024 * 1024,
     form_limits={"max_files": 12, "max_fields": 40},
 )
+
+app.middleware("http")(idempotency_middleware)
 
 app.add_middleware(
     CORSMiddleware,

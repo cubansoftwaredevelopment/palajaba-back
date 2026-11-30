@@ -101,6 +101,7 @@ async def connect_to_mongo():
     await get_app_push_devices_collection().create_index("platform")
     await get_customer_notifications_collection().create_index([("customer_id", 1), ("created_at", -1)])
     await get_customer_notifications_collection().create_index([("seller_id", 1), ("kind", 1), ("created_at", -1)])
+    await ensure_idempotency_indexes()
     await ensure_exchange_rates_ready()
     ensure_uploads_dir()
 
@@ -115,6 +116,17 @@ def get_registration_otp_challenges_collection() -> AsyncIOMotorCollection:
     if db is None:
         raise RuntimeError("MongoDB no está conectado")
     return db["registration_otp_challenges"]
+
+
+async def ensure_idempotency_indexes() -> None:
+    collection = get_idempotency_requests_collection()
+    await collection.create_index("expires_at", expireAfterSeconds=0)
+
+
+def get_idempotency_requests_collection() -> AsyncIOMotorCollection:
+    if db is None:
+        raise RuntimeError("MongoDB no está conectado")
+    return db["idempotency_requests"]
 
 
 def get_registration_otp_sms_cooldowns_collection() -> AsyncIOMotorCollection:
