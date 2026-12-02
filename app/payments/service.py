@@ -246,7 +246,7 @@ async def _notify_seller(seller_id: str, order_id: str, title: str, content: str
     public = SellerNotificationPublic(
         id=str(document["_id"]), title=title, content=content, read_at=None,
         created_at=document["created_at"], kind=kind, action_label="Ver pedido",
-        action_type="view_orders", from_admin=False,
+        action_type="view_orders", order_id=str(order_oid), from_admin=False,
     )
     await publish_seller_notification(str(seller_oid), public)
     seller = await get_registrations_collection().find_one({"_id": seller_oid}, {"phone": 1})

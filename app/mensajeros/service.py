@@ -28,7 +28,7 @@ from app.database import (
 from app.utils.datetime import serialize_utc_datetime
 from app.live.hub import customer_hub, hub, publish_customer_notification, publish_seller_data_update
 from app.live.push import notify_device_tokens
-from app.mensajeros.devices import list_device_tokens
+from app.mensajeros.devices import delete_mensajero_devices, list_device_tokens
 from app.mensajeros.utils import ACTIVE_ASSIGNMENT, VEHICLE_TYPES, distance_km, haversine_km, normalize_username
 from app.notifications.service import notify_seller_notice
 from app.payments.qvapay import verify_qvapay_username
@@ -277,16 +277,76 @@ async def update_for_seller(seller_id: str, mensajero_id: str, payload) -> dict:
     return _public(doc)
 
 
+async def _close_active_assignments(query: dict, *, status: str, revert_transit: bool = False) -> None:
+    now = to_utc_naive(utc_now())
+    collection = get_mensajeria_asignaciones_collection()
+    open_docs = await collection.find({
+        **query,
+        "status": {"$in": list(ACTIVE_ASSIGNMENT)},
+    }).to_list(length=500)
+    if not open_docs:
+        return
+    await collection.update_many(
+        {"_id": {"$in": [item["_id"] for item in open_docs]}},
+        {"$set": {"status": status, "updated_at": now}},
+    )
+    batch_status = "cancelled" if status == "cancelled" else "completed"
+    for batch_id in {item["batch_id"] for item in open_docs if item.get("batch_id")}:
+        remaining = await collection.count_documents({
+            "batch_id": batch_id,
+            "status": {"$in": list(ACTIVE_ASSIGNMENT)},
+        })
+        if remaining:
+            continue
+        closed_left = await collection.count_documents({"batch_id": batch_id, "status": "closed"})
+        resolved_status = "completed" if closed_left else batch_status
+        changes = {"status": resolved_status, "updated_at": now}
+        if resolved_status == "completed":
+            changes["closed_at"] = now
+        await get_mensajeria_batches_collection().update_one(
+            {"_id": batch_id, "status": {"$in": ["assigned", "in_progress"]}},
+            {"$set": changes},
+        )
+    if not revert_transit:
+        return
+    order_ids = [item["order_id"] for item in open_docs if item.get("order_id")]
+    if not order_ids:
+        return
+    await get_orders_collection().update_many(
+        {"_id": {"$in": order_ids}, "status": "in_transit"},
+        {"$set": {"status": "pending_confirmation", "updated_at": now}},
+    )
+
+
+async def release_order_assignments(order_ids: list, *, status: str = "cancelled") -> None:
+    ids = [item for item in order_ids if item is not None]
+    if not ids:
+        return
+    await _close_active_assignments({"order_id": {"$in": ids}}, status=status)
+
+
 async def delete_for_seller(seller_id: str, mensajero_id: str) -> None:
     await _require_mensajeros_plan(seller_id)
     doc = await _owned_messenger(seller_id, mensajero_id)
-    open_count = await get_mensajeria_asignaciones_collection().count_documents({
-        "mensajero_id": doc["_id"],
-        "status": {"$in": list(ACTIVE_ASSIGNMENT)},
-    })
-    if open_count:
-        raise HTTPException(status_code=409, detail="No se puede eliminar: tiene pedidos asignados.")
+    now = to_utc_naive(utc_now())
+    await get_mensajeros_collection().update_one(
+        {"_id": doc["_id"]},
+        {"$set": {"is_active": False, "updated_at": now}},
+    )
+    await _push_mensajero(
+        str(doc["_id"]),
+        "Cuenta eliminada",
+        "La tienda eliminó tu cuenta. Los pedidos que no cerraste quedan libres para otro mensajero.",
+        screen="mensajero_removed",
+    )
+    await _close_active_assignments(
+        {"mensajero_id": doc["_id"]},
+        status="cancelled",
+        revert_transit=True,
+    )
+    await delete_mensajero_devices(str(doc["_id"]))
     await get_mensajeros_collection().delete_one({"_id": doc["_id"]})
+    await publish_seller_data_update(str(doc["seller_id"]), "orders")
 
 
 async def login(username: str, password: str | None) -> dict:
@@ -1104,12 +1164,12 @@ async def tracking_for(order_id: str, *, seller_id: str | None = None, customer_
     }
 
 
-async def _push_mensajero(mensajero_id: str, title: str, body: str) -> None:
+async def _push_mensajero(mensajero_id: str, title: str, body: str, *, screen: str = "mensajero_panel") -> None:
     messenger = await get_mensajeros_collection().find_one({"_id": _oid(mensajero_id, "Mensajero no encontrado.")})
     tokens = await list_device_tokens(mensajero_id)
     await notify_device_tokens(
         tokens,
         title,
         body,
-        data={"screen": "mensajero_panel", "alias": str((messenger or {}).get("username") or "")},
+        data={"screen": screen, "alias": str((messenger or {}).get("username") or "")},
     )

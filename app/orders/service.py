@@ -690,6 +690,8 @@ async def update_seller_order(
 
     if completing_order:
         await bump_products_on_order_completed(items_for_popularity)
+        from app.mensajeros.service import release_order_assignments
+        await release_order_assignments([doc["_id"]], status="closed")
 
     updated = await get_orders_collection().find_one({"_id": doc["_id"]})
     from app.live.hub import publish_seller_data_update
@@ -726,6 +728,8 @@ async def delete_seller_order(seller_id: str, order_id: str) -> None:
         {"_id": doc["_id"], "status": {"$in": list(OPEN_ORDER_STATUSES)}},
         {"$set": {"status": "cancelled", "cancelled_at": now, "updated_at": now}},
     )
+    from app.mensajeros.service import release_order_assignments
+    await release_order_assignments([doc["_id"]], status="cancelled")
     from app.live.hub import publish_seller_data_update
     await publish_seller_data_update(seller_id, "orders", "products")
     if doc.get("buyer_id") and doc.get("payment_method") != "qvapay":

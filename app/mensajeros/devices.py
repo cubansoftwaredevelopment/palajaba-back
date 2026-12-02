@@ -26,6 +26,10 @@ async def register_device(mensajero_id: str, token: str, platform: str) -> None:
     )
 
 
+async def delete_mensajero_devices(mensajero_id: str) -> None:
+    await get_mensajero_devices_collection().delete_many({"mensajero_id": ObjectId(mensajero_id)})
+
+
 async def list_device_tokens(mensajero_id: str) -> list[str]:
     docs = await get_mensajero_devices_collection().find(
         {"mensajero_id": ObjectId(mensajero_id)}, {"token": 1}

@@ -191,7 +191,7 @@ async def _send_subscription_contact_reminder(
     seller.update(updates)
 
 
-def _document_to_public(doc: dict[str, Any]) -> SellerNotificationPublic:
+def _document_to_public(doc: dict[str, Any], *, order_status: str | None = None) -> SellerNotificationPublic:
     return SellerNotificationPublic(
         id=str(doc["_id"]),
         title=doc["title"],
@@ -201,8 +201,45 @@ def _document_to_public(doc: dict[str, Any]) -> SellerNotificationPublic:
         kind=doc.get("kind"),
         action_label=doc.get("action_label"),
         action_type=doc.get("action_type"),
+        order_id=str(doc["order_id"]) if doc.get("order_id") else None,
+        order_status=order_status or None,
         from_admin=_is_admin_notification(doc),
     )
+
+
+def _order_object_ids(docs: list[dict[str, Any]]) -> list[ObjectId]:
+    ids: list[ObjectId] = []
+    seen: set[str] = set()
+    for doc in docs:
+        raw = doc.get("order_id")
+        if not raw:
+            continue
+        try:
+            oid = raw if isinstance(raw, ObjectId) else ObjectId(str(raw))
+        except Exception:
+            continue
+        key = str(oid)
+        if key in seen:
+            continue
+        seen.add(key)
+        ids.append(oid)
+    return ids
+
+
+async def _order_status_map(docs: list[dict[str, Any]]) -> dict[str, str]:
+    ids = _order_object_ids(docs)
+    if not ids:
+        return {}
+    rows = await get_orders_collection().find({"_id": {"$in": ids}}, {"status": 1}).to_list(length=len(ids))
+    return {str(row["_id"]): str(row.get("status") or "") for row in rows if row.get("status")}
+
+
+async def _public_notifications(docs: list[dict[str, Any]]) -> list[SellerNotificationPublic]:
+    statuses = await _order_status_map(docs)
+    return [
+        _document_to_public(doc, order_status=statuses.get(str(doc.get("order_id") or "")))
+        for doc in docs
+    ]
 
 
 async def ensure_subscription_expiring_notifications() -> int:
@@ -1123,7 +1160,7 @@ async def list_seller_notifications(
     collection = get_notifications_collection()
     cursor = collection.find(query).sort("created_at", DESCENDING).limit(limit)
     docs = await cursor.to_list(length=limit)
-    return [_document_to_public(doc) for doc in docs]
+    return await _public_notifications(docs)
 
 
 async def list_seller_notifications_page(
@@ -1160,7 +1197,7 @@ async def list_seller_notifications_page(
         .limit(page_size)
         .to_list(length=page_size)
     )
-    items = [_document_to_public(doc) for doc in docs]
+    items = await _public_notifications(docs)
     return {
         "items": items,
         "total": total,
@@ -1222,9 +1259,9 @@ async def mark_notification_read(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Notificación no encontrada.",
             )
-        return _document_to_public(existing)
+        return (await _public_notifications([existing]))[0]
 
-    return _document_to_public(result)
+    return (await _public_notifications([result]))[0]
 
 
 async def mark_system_notifications_read(

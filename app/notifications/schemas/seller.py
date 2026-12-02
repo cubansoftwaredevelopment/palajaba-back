@@ -12,6 +12,8 @@ class SellerNotificationPublic(BaseModel):
     kind: str | None = None
     action_label: str | None = None
     action_type: str | None = None
+    order_id: str | None = None
+    order_status: str | None = None
     from_admin: bool = False
 
 
