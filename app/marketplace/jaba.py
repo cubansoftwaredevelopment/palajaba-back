@@ -37,12 +37,66 @@ async def list_shared_products(
     province_id: str,
     municipality_id: str,
     items: list[str],
+    *,
+    municipios_adicionales: list[str] | None = None,
+    ubicacion: list[str] | None = None,
 ) -> MarketplaceSharedProductsPublic:
     _validate_location_ids(province_id, municipality_id)
-    seller_by_id, local_ids, delivery_ids, pickup_ids = await _build_marketplace_seller_context(
-        province_id,
-        municipality_id,
-    )
+    zone_contexts = []
+    if ubicacion:
+        if len(ubicacion) > 50:
+            raise ValueError("El enlace incluye demasiadas ubicaciones.")
+        requested_zones: list[tuple[str, str]] = []
+        seen_zones: set[tuple[str, str]] = set()
+        for raw_zone in ubicacion:
+            value = str(raw_zone or "").strip()
+            if not value:
+                continue
+            zone_province_id, separator, zone_municipality_id = value.partition(":")
+            if not separator:
+                raise ValueError("Ubicación compartida no válida.")
+            zone_province_id = zone_province_id.strip()
+            zone_municipality_id = zone_municipality_id.strip()
+            _validate_location_ids(zone_province_id, zone_municipality_id)
+            zone = (zone_province_id, zone_municipality_id)
+            if zone not in seen_zones:
+                seen_zones.add(zone)
+                requested_zones.append(zone)
+
+        base_zone = (province_id, municipality_id)
+        if base_zone not in seen_zones:
+            requested_zones.insert(0, base_zone)
+
+        for zone_province_id, zone_municipality_id in requested_zones:
+            seller_by_id, local_ids, delivery_ids, pickup_ids = await _build_marketplace_seller_context(
+                zone_province_id,
+                zone_municipality_id,
+            )
+            zone_contexts.append((
+                seller_by_id,
+                local_ids,
+                delivery_ids,
+                pickup_ids,
+                zone_province_id,
+                zone_municipality_id,
+                None,
+            ))
+    else:
+        seller_by_id, local_ids, delivery_ids, pickup_ids = await _build_marketplace_seller_context(
+            province_id,
+            municipality_id,
+            municipios_adicionales=municipios_adicionales,
+        )
+        zone_contexts.append((
+            seller_by_id,
+            local_ids,
+            delivery_ids,
+            pickup_ids,
+            province_id,
+            municipality_id,
+            municipios_adicionales,
+        ))
+
     products: list[MarketplaceProductPublic] = []
     unavailable: list[str] = []
     seen: set[str] = set()
@@ -54,20 +108,34 @@ async def list_shared_products(
         if product_id in seen:
             continue
         seen.add(product_id)
-        try:
-            products.append(
-                await _load_zone_product(
+        product = None
+        for (
+            seller_by_id,
+            local_ids,
+            delivery_ids,
+            pickup_ids,
+            zone_province_id,
+            zone_municipality_id,
+            zone_additional_municipalities,
+        ) in zone_contexts:
+            try:
+                product = await _load_zone_product(
                     seller_by_id,
                     local_ids,
                     delivery_ids,
                     pickup_ids,
                     product_id,
-                    province_id=province_id,
-                    municipality_id=municipality_id,
+                    province_id=zone_province_id,
+                    municipality_id=zone_municipality_id,
+                    buyer_municipality_ids=zone_additional_municipalities,
                 )
-            )
-        except ValueError:
+                break
+            except ValueError:
+                continue
+        if product is None:
             unavailable.append(await _catalog_product_name(product_id))
+        else:
+            products.append(product)
     return MarketplaceSharedProductsPublic(products=products, unavailable=unavailable)
 
 JABA_REMOVAL_MESSAGES: dict[str, str] = {

@@ -346,6 +346,7 @@ def _zone_visible_product_query(
     extra: dict[str, Any] | None = None,
     province_id: str | None = None,
     municipality_id: str | None = None,
+    sales_area_municipality_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     query = _marketplace_product_query(
         local_seller_ids,
@@ -354,6 +355,7 @@ def _zone_visible_product_query(
         extra=extra,
         province_id=province_id,
         municipality_id=municipality_id,
+        sales_area_municipality_ids=sales_area_municipality_ids,
     )
     if query.get("_id") == {"$exists": False}:
         return query

@@ -164,12 +164,16 @@ async def get_marketplace_product(
     product_id: str,
     province_id: str = Query(..., min_length=1),
     municipality_id: str = Query(..., min_length=1),
+    municipios_adicionales: list[str] | None = Query(default=None),
+    ubicacion: list[str] | None = Query(default=None),
 ):
     try:
         return await load_marketplace_product(
             product_id,
             province_id.strip(),
             municipality_id.strip(),
+            municipios_adicionales=municipios_adicionales,
+            ubicacion=ubicacion,
         )
     except ValueError as exc:
         detail = str(exc)
@@ -186,12 +190,16 @@ async def get_shared_products(
     province_id: str = Query(..., min_length=1),
     municipality_id: str = Query(..., min_length=1),
     item: list[str] | None = Query(default=None),
+    municipios_adicionales: list[str] | None = Query(default=None),
+    ubicacion: list[str] | None = Query(default=None),
 ):
     try:
         return await list_shared_products(
             province_id.strip(),
             municipality_id.strip(),
             item or [],
+            municipios_adicionales=municipios_adicionales,
+            ubicacion=ubicacion,
         )
     except ValueError as exc:
         raise HTTPException(

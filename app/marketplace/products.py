@@ -104,6 +104,7 @@ async def _load_zone_product(
     *,
     province_id: str,
     municipality_id: str,
+    buyer_municipality_ids: list[str] | None = None,
 ) -> MarketplaceProductPublic:
     query = _zone_visible_product_query(
         local_seller_ids,
@@ -112,6 +113,7 @@ async def _load_zone_product(
         extra={"_id": _product_object_id(product_id)},
         province_id=province_id,
         municipality_id=municipality_id,
+        sales_area_municipality_ids=buyer_municipality_ids,
     )
     if query.get("_id") == {"$exists": False}:
         raise ValueError("Producto no encontrado.")
@@ -123,6 +125,7 @@ async def _load_zone_product(
         seller_by_id,
         buyer_province_id=province_id,
         buyer_municipality_id=municipality_id,
+        buyer_municipality_ids=buyer_municipality_ids,
     )
     if product is None:
         raise ValueError("Producto no encontrado.")
@@ -132,11 +135,56 @@ async def get_marketplace_product(
     product_id: str,
     province_id: str,
     municipality_id: str,
+    *,
+    municipios_adicionales: list[str] | None = None,
+    ubicacion: list[str] | None = None,
 ) -> MarketplaceProductPublic:
     _validate_location_ids(province_id, municipality_id)
+    if ubicacion:
+        if len(ubicacion) > 50:
+            raise ValueError("El enlace incluye demasiadas ubicaciones.")
+        requested_zones: list[tuple[str, str]] = []
+        seen_zones: set[tuple[str, str]] = set()
+        for raw_zone in ubicacion:
+            value = str(raw_zone or "").strip()
+            if not value:
+                continue
+            zone_province_id, separator, zone_municipality_id = value.partition(":")
+            if not separator:
+                raise ValueError("Ubicación compartida no válida.")
+            zone = (zone_province_id.strip(), zone_municipality_id.strip())
+            _validate_location_ids(*zone)
+            if zone not in seen_zones:
+                seen_zones.add(zone)
+                requested_zones.append(zone)
+
+        base_zone = (province_id, municipality_id)
+        if base_zone not in seen_zones:
+            requested_zones.insert(0, base_zone)
+
+        for zone_province_id, zone_municipality_id in requested_zones:
+            seller_by_id, local_ids, delivery_ids, pickup_ids = await _build_marketplace_seller_context(
+                zone_province_id,
+                zone_municipality_id,
+            )
+            try:
+                return await _load_zone_product(
+                    seller_by_id,
+                    local_ids,
+                    delivery_ids,
+                    pickup_ids,
+                    product_id,
+                    province_id=zone_province_id,
+                    municipality_id=zone_municipality_id,
+                )
+            except ValueError:
+                continue
+        raise ValueError("Producto no encontrado.")
+
     seller_by_id, local_ids, delivery_ids, pickup_ids = await _build_marketplace_seller_context(
         province_id,
         municipality_id,
+        municipios_adicionales=municipios_adicionales,
     )
     return await _load_zone_product(
         seller_by_id,
@@ -146,4 +194,5 @@ async def get_marketplace_product(
         product_id,
         province_id=province_id,
         municipality_id=municipality_id,
+        buyer_municipality_ids=municipios_adicionales,
     )
