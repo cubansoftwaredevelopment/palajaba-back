@@ -79,6 +79,15 @@ def _public(doc: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _mensajero_display_name(doc: dict[str, Any] | None) -> str | None:
+    if not doc:
+        return None
+    full_name = " ".join(
+        part for part in (str(doc.get("first_name") or "").strip(), str(doc.get("last_name") or "").strip()) if part
+    ).strip()
+    return full_name or str(doc.get("username") or "").strip() or None
+
+
 def _seller_match_ids(seller_ids: list[str]) -> list:
     values: list = []
     for seller_id in seller_ids:
@@ -329,6 +338,24 @@ async def delete_for_seller(seller_id: str, mensajero_id: str) -> None:
     await _require_mensajeros_plan(seller_id)
     doc = await _owned_messenger(seller_id, mensajero_id)
     now = to_utc_naive(utc_now())
+    messenger_name = _mensajero_display_name(doc)
+    if messenger_name:
+        missing_name = {
+            "mensajero_id": doc["_id"],
+            "$or": [
+                {"mensajero_name": {"$exists": False}},
+                {"mensajero_name": None},
+                {"mensajero_name": ""},
+            ],
+        }
+        await get_mensajeria_asignaciones_collection().update_many(
+            missing_name,
+            {"$set": {"mensajero_name": messenger_name}},
+        )
+        await get_mensajeria_batches_collection().update_many(
+            missing_name,
+            {"$set": {"mensajero_name": messenger_name}},
+        )
     await get_mensajeros_collection().update_one(
         {"_id": doc["_id"]},
         {"$set": {"is_active": False, "updated_at": now}},
@@ -396,8 +423,17 @@ async def assignment_map(order_ids: list[ObjectId]) -> dict[str, dict]:
     if not order_ids:
         return {}
     docs = await get_mensajeria_asignaciones_collection().find(
-        {"order_id": {"$in": order_ids}, "status": {"$in": list(OPEN_ASSIGNMENT)}}
+        {"order_id": {"$in": order_ids}, "status": {"$in": [*OPEN_ASSIGNMENT, "cancelled"]}}
     ).sort("created_at", DESCENDING).to_list(length=500)
+    messenger_ids = list({doc.get("mensajero_id") for doc in docs if doc.get("mensajero_id")})
+    messenger_docs = await get_mensajeros_collection().find(
+        {"_id": {"$in": messenger_ids}},
+        {"first_name": 1, "last_name": 1, "username": 1},
+    ).to_list(length=len(messenger_ids)) if messenger_ids else []
+    messenger_names = {
+        str(messenger["_id"]): _mensajero_display_name(messenger)
+        for messenger in messenger_docs
+    }
     found: dict[str, dict] = {}
     for doc in docs:
         key = str(doc["order_id"])
@@ -408,6 +444,8 @@ async def assignment_map(order_ids: list[ObjectId]) -> dict[str, dict]:
         found[key] = {
             "assignment_id": str(doc["_id"]),
             "batch_id": str(doc["batch_id"]),
+            "mensajero_id": str(doc["mensajero_id"]) if doc.get("mensajero_id") else None,
+            "mensajero_name": doc.get("mensajero_name") or (batch or {}).get("mensajero_name") or messenger_names.get(str(doc.get("mensajero_id"))),
             "status": doc.get("status"),
             "route_started": (batch or {}).get("status") == "in_progress",
             "pay_via": doc.get("pay_via"),
@@ -453,6 +491,7 @@ async def assign_batch(seller_id: str, payload) -> dict:
     })
     if not messenger:
         raise HTTPException(status_code=404, detail="Ese mensajero no es de tu tienda.")
+    messenger_name = _mensajero_display_name(messenger)
     if payload.client_id:
         existing = await get_mensajeria_batches_collection().find_one({"client_id": payload.client_id})
         if existing:
@@ -494,6 +533,7 @@ async def assign_batch(seller_id: str, payload) -> dict:
         "client_id": payload.client_id,
         "seller_id": _oid(seller_id, "Tienda no encontrada."),
         "mensajero_id": messenger["_id"],
+        "mensajero_name": messenger_name,
         "status": "assigned",
         "vehicle_id": None,
         "started_at": None,
@@ -513,6 +553,7 @@ async def assign_batch(seller_id: str, payload) -> dict:
             "order_id": order["_id"],
             "seller_id": _oid(seller_id, "Tienda no encontrada."),
             "mensajero_id": messenger["_id"],
+            "mensajero_name": messenger_name,
             "pay_via": item.pay_via,
             "fee_amount": float(item.fee_amount),
             "fee_currency": item.fee_currency,
@@ -573,6 +614,7 @@ async def _batch_public(batch: dict | None) -> dict:
         brief = _order_brief(order)
         brief.update({
             "assignment_status": assignment.get("status"),
+            "mensajero_name": assignment.get("mensajero_name") or batch.get("mensajero_name"),
             "pay_via": assignment.get("pay_via"),
             "fee_amount": assignment.get("fee_amount"),
             "fee_currency": assignment.get("fee_currency"),
