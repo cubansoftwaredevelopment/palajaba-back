@@ -55,7 +55,17 @@ class MensajeroSetupRequest(BaseModel):
 
 class VehicleCreate(BaseModel):
     vehicle_type: str
-    plate: str = Field(min_length=1)
+    plate: str = ""
+
+    @model_validator(mode="after")
+    def require_plate_except_for_bicycle(self):
+        if self.vehicle_type != "bicicleta" and not self.plate.strip():
+            raise ValueError("Escribe la chapa del vehículo.")
+        if self.vehicle_type == "bicicleta":
+            self.plate = ""
+        else:
+            self.plate = self.plate.strip()
+        return self
 
 
 class EvidenceRequest(BaseModel):

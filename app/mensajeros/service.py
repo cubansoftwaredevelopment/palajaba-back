@@ -1039,7 +1039,7 @@ async def add_vehicle(mensajero_id: str, vehicle_type: str, plate: str, photo_ur
     if vehicle_type not in VEHICLE_TYPES:
         raise HTTPException(status_code=422, detail="Tipo de vehículo no válido.")
     photos = _require_vehicle_photos(photo_urls)
-    cleaned_plate = _require_plate(plate)
+    cleaned_plate = "" if vehicle_type == "bicicleta" else _require_plate(plate)
     doc = await assert_mensajero_active(mensajero_id)
     vehicle = {
         "id": str(ObjectId()),
@@ -1065,7 +1065,7 @@ async def update_vehicle(mensajero_id: str, vehicle_id: str, vehicle_type: str, 
         raise HTTPException(status_code=404, detail="No encontramos ese vehículo.")
     owned = _vehicle_photo_urls(current)
     photos = _require_vehicle_photos([*[url for url in keep_urls if url in owned], *new_urls])
-    cleaned_plate = _require_plate(plate)
+    cleaned_plate = "" if vehicle_type == "bicicleta" else _require_plate(plate)
     current["vehicle_type"] = vehicle_type
     current["plate"] = cleaned_plate
     current["photo_url"] = photos[0]
