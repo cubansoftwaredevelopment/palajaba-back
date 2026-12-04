@@ -64,6 +64,9 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Pa' La Jaba API",
     lifespan=lifespan,
+    # The deployment's OpenTelemetry LoggerProvider is incompatible with FastAPI's
+    # native log adapter; disabling native logs prevents request-time 500s.
+    telemetry={"logs": False},
     max_body_size=40 * 1024 * 1024,
     form_limits={"max_files": 12, "max_fields": 40},
 )
