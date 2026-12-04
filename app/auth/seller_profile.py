@@ -385,11 +385,6 @@ async def _get_seller_doc(seller_id: str) -> dict[str, Any]:
 async def get_seller_public(seller_id: str) -> SellerPublic:
     doc = await _get_seller_doc(seller_id)
     seller = document_to_seller(doc)
-    from app.account_sync.seller import server_dates
-    from datetime import datetime as date_time
-
-    dates = {key: value for key, value in (await server_dates(seller_id)).items() if isinstance(value, date_time)}
-    seller = seller.model_copy(update={"section_updated_at": dates})
     if seller.pending_plan_upgrade is not None:
         return seller
     from app.payments.subscription_service import latest_plan_upgrades_by_seller

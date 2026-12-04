@@ -263,7 +263,7 @@ async def update_customer(customer_id: str, payload: dict[str, Any]):
     full_name = " ".join(str(payload.get("full_name") or "").split())
     if len(full_name) < 2 or len(full_name) > 120:
         raise HTTPException(status_code=422, detail="El nombre debe tener entre 2 y 120 caracteres.")
-    from app.account_sync.customer import touch_customer
+    from app.section_versions.customer import touch_customer
     await get_customers_collection().update_one({"_id": ObjectId(customer_id)}, {"$set": {"full_name": full_name}})
     await touch_customer(customer_id, "perfil")
     return await get_customer(customer_id)
@@ -444,7 +444,7 @@ async def upload_customer_photo(photo: UploadFile, customer_id: str):
 
 
 async def add_customer_address(payload: CustomerAddressRequest, customer_id: str):
-    from app.account_sync.customer import touch_customer
+    from app.section_versions.customer import touch_customer
     address = {"id": str(uuid.uuid4()), **payload.model_dump()}
     await get_customers_collection().update_one({"_id": ObjectId(customer_id)}, {"$push": {"addresses": address}})
     await touch_customer(customer_id, "direcciones")
@@ -458,13 +458,13 @@ async def update_customer_address(address_id: str, payload: CustomerAddressReque
     )
     if not result.matched_count:
         raise HTTPException(status_code=404, detail="No encontramos esa dirección guardada.")
-    from app.account_sync.customer import touch_customer
+    from app.section_versions.customer import touch_customer
     await touch_customer(customer_id, "direcciones")
     return await get_customer(customer_id)
 
 
 async def delete_customer_address(address_id: str, customer_id: str):
-    from app.account_sync.customer import touch_customer
+    from app.section_versions.customer import touch_customer
     await get_customers_collection().update_one(
         {"_id": ObjectId(customer_id)}, {"$pull": {"addresses": {"id": address_id}}}
     )
@@ -496,7 +496,7 @@ async def add_customer_favorite(product_id: str, customer_id: str):
             "store_slug": (seller or {}).get("store_slug") or "",
         },
     }
-    from app.account_sync.customer import touch_customer
+    from app.section_versions.customer import touch_customer
     await get_customers_collection().update_one(
         {"_id": ObjectId(customer_id)},
         {"$addToSet": {"favorite_product_ids": product_id, "favorites": snapshot}},
@@ -506,7 +506,7 @@ async def add_customer_favorite(product_id: str, customer_id: str):
 
 
 async def remove_customer_favorite(product_id: str, customer_id: str):
-    from app.account_sync.customer import touch_customer
+    from app.section_versions.customer import touch_customer
     await get_customers_collection().update_one(
         {"_id": ObjectId(customer_id)},
         {"$pull": {"favorite_product_ids": product_id, "favorites": {"id": product_id}}},

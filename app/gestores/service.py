@@ -959,8 +959,4 @@ async def complete_gestor_setup(
 
 async def get_gestor_public(gestor_id: str, seller_id: str) -> GestorPublic:
     doc = await _get_gestor_for_seller(seller_id, gestor_id)
-    public = document_to_gestor_public(doc)
-    from app.account_sync.gestor import server_dates
-
-    dates = {key: value for key, value in (await server_dates(gestor_id, seller_id)).items() if isinstance(value, datetime)}
-    return public.model_copy(update={"section_updated_at": dates})
+    return document_to_gestor_public(doc)
