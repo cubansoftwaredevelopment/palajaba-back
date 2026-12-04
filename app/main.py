@@ -136,3 +136,8 @@ async def health_check():
         "cloudinary": settings.cloudinary_enabled,
         "cors_origins_count": len(settings.cors_origins_list),
     }
+
+
+@app.head("/api/health", include_in_schema=False)
+async def health_check_head():
+    return Response(status_code=204)
