@@ -240,13 +240,9 @@ async def ensure_seller_gestor_catalog_defaults() -> None:
 
 
 def seller_has_gestores_enabled(seller: dict[str, Any]) -> bool:
-    if seller.get("gestores_enabled"):
-        return True
-    from app.subscriptions.plugins import addon_quantity, is_custom_plan, selected_quantity
+    from app.subscriptions.plugins import seller_has_plugin
 
-    if is_custom_plan(seller):
-        return selected_quantity(seller, "gestores") > 0
-    return addon_quantity(seller, "gestores") > 0
+    return seller_has_plugin(seller, "gestores")
 
 
 async def require_seller_gestores_enabled(seller_id: str) -> dict[str, Any]:
@@ -254,7 +250,7 @@ async def require_seller_gestores_enabled(seller_id: str) -> dict[str, Any]:
     if not seller_has_gestores_enabled(seller):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Activa los gestores de venta en la configuración de tu perfil.",
+            detail="Los gestores de venta no están incluidos en tu plan.",
         )
     return seller
 
