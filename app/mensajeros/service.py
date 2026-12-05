@@ -29,6 +29,7 @@ from app.utils.datetime import serialize_utc_datetime
 from app.live.hub import customer_hub, hub, publish_customer_notification, publish_seller_data_update
 from app.live.push import notify_device_tokens
 from app.mensajeros.devices import delete_mensajero_devices, list_device_tokens
+from app.mensajeros.analytics import completed_delivery_chart, local_date_in_range
 from app.mensajeros.utils import ACTIVE_ASSIGNMENT, VEHICLE_TYPES, distance_km, haversine_km, normalize_username
 from app.notifications.service import notify_seller_notice
 from app.payments.qvapay import verify_qvapay_username
@@ -480,6 +481,7 @@ def _order_brief(order: dict) -> dict:
         "delivery_currency": order.get("delivery_currency"),
         "delivery_amount_usd": qvapay.get("delivery_amount_usd"),
         "status": order.get("status"),
+        "completed_at": order.get("completed_at"),
     }
 
 
@@ -651,32 +653,47 @@ async def summary_for_messenger(mensajero_id: str, *, start: datetime | None, en
     done_count = 0
     done_amounts: dict[str, float] = {}
     km = 0.0
+    chart_orders = [order for batch in batches for order in batch["orders"]]
+    has_date_filter = bool(start or end)
     for batch in batches:
         window = batch.get("created_at")
-        if start and window and to_utc_naive(window) < to_utc_naive(start):
-            continue
-        if end and window and to_utc_naive(window) > to_utc_naive(end):
-            continue
-        if batch["status"] == "completed":
+        batch_in_range = (
+            not has_date_filter
+            or window is None
+            or local_date_in_range(window, start, end)
+        )
+        route_finished_at = batch.get("closed_at") or window
+        if batch["status"] == "completed" and (
+            not has_date_filter
+            or route_finished_at is None
+            or local_date_in_range(route_finished_at, start, end)
+        ):
             km += float(batch.get("km") or 0)
         for order in batch["orders"]:
             if order["assignment_status"] == "cancelled":
                 continue
             currency = order.get("fee_currency") or "CUP"
             amount = float(order.get("fee_amount") or 0)
-            if order["assignment_status"] != "closed":
+            is_completed = order["assignment_status"] == "closed" and order.get("status") == "completed"
+            if is_completed:
+                if has_date_filter and not local_date_in_range(order.get("completed_at"), start, end):
+                    continue
+                done_count += 1
+                collected = order.get("pay_via") != "qvapay" or order.get("qvapay_paid")
+                if collected:
+                    done_amounts[currency] = round(done_amounts.get(currency, 0) + amount, 2)
+                continue
+            if not batch_in_range:
+                continue
+            if not is_completed:
                 pending_count += 1
                 pending_amounts[currency] = round(pending_amounts.get(currency, 0) + amount, 2)
-                continue
-            done_count += 1
-            collected = order.get("pay_via") != "qvapay" or order.get("qvapay_paid")
-            if collected:
-                done_amounts[currency] = round(done_amounts.get(currency, 0) + amount, 2)
     return {
         "pending_count": pending_count,
         "pending_amounts": pending_amounts,
         "done_count": done_count,
         "done_amounts": done_amounts,
+        "delivery_chart": completed_delivery_chart(chart_orders, start=start, end=end),
         "km": round(km, 2),
         "batches": batches,
     }

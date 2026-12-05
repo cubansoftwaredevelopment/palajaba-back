@@ -163,6 +163,11 @@ async def _get_release_or_404(release_id: str) -> dict[str, Any]:
     return doc
 
 
+async def get_release_metadata(release_id: str) -> AppReleasePublic:
+    """Resuelve los metadatos públicos de un build concreto para avisos push."""
+    return _document_to_public(await _get_release_or_404(release_id))
+
+
 async def _read_app_upload(file: UploadFile, platform: AppPlatform) -> tuple[bytes, str, str]:
     expected_ext = _PLATFORM_EXTENSIONS[platform]
     filename = str(file.filename or "").strip()
@@ -319,6 +324,7 @@ async def set_main_release(release_id: str) -> AppReleasePublic:
             await notify_app_update_devices(
                 platform=str(public.platform),
                 version=str(public.version),
+                release_id=str(public.id),
             )
         except Exception:
             # El main ya quedó marcado aunque falle el aviso.

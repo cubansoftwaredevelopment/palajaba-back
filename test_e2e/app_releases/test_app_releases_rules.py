@@ -9,6 +9,22 @@ from bson import ObjectId
 from fastapi import HTTPException
 
 from app.app_releases import service
+from app.live.push import app_update_notification_payload
+
+
+class AppUpdatePushPayloadTests(unittest.TestCase):
+    def test_notification_identifies_the_exact_release(self):
+        payload = app_update_notification_payload(platform="Android", version="2.0.0", release_id="build-123")
+
+        self.assertEqual(payload["data"], {
+            "screen": "app_update",
+            "platform": "android",
+            "version": "2.0.0",
+            "release_id": "build-123",
+        })
+
+    def test_notification_without_a_resolvable_release_is_skipped(self):
+        self.assertIsNone(app_update_notification_payload(platform="android", version="2.0.0", release_id=""))
 
 
 class AppReleaseRulesTests(unittest.IsolatedAsyncioTestCase):
@@ -36,6 +52,39 @@ class AppReleaseRulesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertIn("principal", ctx.exception.detail)
 
+    async def test_get_release_metadata_resolves_the_exact_build(self):
+        release_id = ObjectId()
+        doc = {
+            "_id": release_id,
+            "platform": "android",
+            "version": "2.0.0",
+            "original_filename": "pala-jaba.apk",
+            "size_bytes": 123,
+            "is_main": False,
+            "uploaded_at": None,
+            "download_count": 0,
+        }
+        collection = MagicMock()
+        collection.find_one = AsyncMock(return_value=doc)
+
+        with patch("app.app_releases.service.get_app_releases_collection", return_value=collection):
+            result = await service.get_release_metadata(str(release_id))
+
+        self.assertEqual(result.id, str(release_id))
+        self.assertEqual(result.platform, "android")
+        self.assertEqual(result.version, "2.0.0")
+        self.assertEqual(result.download_url, f"/api/marketplace/app-releases/{release_id}/file")
+
+    async def test_get_release_metadata_returns_404_for_a_missing_build(self):
+        collection = MagicMock()
+        collection.find_one = AsyncMock(return_value=None)
+
+        with patch("app.app_releases.service.get_app_releases_collection", return_value=collection):
+            with self.assertRaises(HTTPException) as ctx:
+                await service.get_release_metadata(str(ObjectId()))
+
+        self.assertEqual(ctx.exception.status_code, 404)
+
     async def test_set_main_clears_previous(self):
         release_id = ObjectId()
         doc = {
@@ -58,12 +107,13 @@ class AppReleaseRulesTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(service, "_get_release_or_404", AsyncMock(return_value=doc)),
             patch("app.app_releases.service.get_app_releases_collection", return_value=collection),
+            patch("app.live.hub.publish_app_release_update", AsyncMock()),
             patch("app.live.push.notify_app_update_devices", AsyncMock()) as notify_mock,
         ):
             result = await service.set_main_release(str(release_id))
         collection.update_many.assert_awaited()
         collection.update_one.assert_awaited()
-        notify_mock.assert_awaited_once_with(platform="ios", version="2.0.0")
+        notify_mock.assert_awaited_once_with(platform="ios", version="2.0.0", release_id=str(release_id))
         self.assertTrue(result.is_main)
         self.assertEqual(result.version, "2.0.0")
 

@@ -64,6 +64,11 @@ async def get_main_app_releases():
     return await app_releases_service.list_main_releases()
 
 
+@marketplace_router.get("/app-releases/{release_id}/metadata", response_model=AppReleasePublic)
+async def get_app_release_metadata(release_id: str):
+    return await app_releases_service.get_release_metadata(release_id)
+
+
 @marketplace_router.post(
     "/app-push-devices",
     response_model=AppPushDevicePublic,

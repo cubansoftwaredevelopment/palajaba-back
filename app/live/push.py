@@ -183,12 +183,12 @@ async def notify_customer_devices(
     )
 
 
-async def notify_app_update_devices(*, platform: str, version: str) -> None:
-    """Avisa a todos los dispositivos de la plataforma que hay un build main nuevo."""
+def app_update_notification_payload(*, platform: str, version: str, release_id: str) -> dict | None:
     normalized_platform = str(platform or "").strip().lower()
     normalized_version = str(version or "").strip()
-    if normalized_platform not in ("android", "ios") or not normalized_version:
-        return
+    normalized_release_id = str(release_id or "").strip()
+    if normalized_platform not in ("android", "ios") or not normalized_version or not normalized_release_id:
+        return None
     label = "Android" if normalized_platform == "android" else "Apple"
     title = f"Actualización {label}"
     body = f"Ya está disponible la versión {normalized_version}. Ábrela para actualizar Pa' La Jaba."
@@ -196,10 +196,19 @@ async def notify_app_update_devices(*, platform: str, version: str) -> None:
         "screen": "app_update",
         "platform": normalized_platform,
         "version": normalized_version,
+        "release_id": normalized_release_id,
     }
+    return {"title": title, "body": body, "data": data}
+
+
+async def notify_app_update_devices(*, platform: str, version: str, release_id: str) -> None:
+    """Avisa a todos los dispositivos de la plataforma que hay un build main nuevo."""
+    payload = app_update_notification_payload(platform=platform, version=version, release_id=release_id)
+    if not payload:
+        return
     await notify_device_tokens(
-        await list_device_tokens_for_platform(normalized_platform),
-        title,
-        body,
-        data=data,
+        await list_device_tokens_for_platform(payload["data"]["platform"]),
+        payload["title"],
+        payload["body"],
+        data=payload["data"],
     )
