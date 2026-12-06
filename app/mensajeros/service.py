@@ -29,7 +29,7 @@ from app.utils.datetime import serialize_utc_datetime
 from app.live.hub import customer_hub, hub, publish_customer_notification, publish_seller_data_update
 from app.live.push import notify_device_tokens
 from app.mensajeros.devices import delete_mensajero_devices, list_device_tokens
-from app.mensajeros.analytics import completed_delivery_chart, local_date_in_range
+from app.mensajeros.analytics import local_date_in_range
 from app.mensajeros.utils import ACTIVE_ASSIGNMENT, VEHICLE_TYPES, distance_km, haversine_km, normalize_username
 from app.notifications.service import notify_seller_notice
 from app.payments.qvapay import verify_qvapay_username
@@ -653,7 +653,6 @@ async def summary_for_messenger(mensajero_id: str, *, start: datetime | None, en
     done_count = 0
     done_amounts: dict[str, float] = {}
     km = 0.0
-    chart_orders = [order for batch in batches for order in batch["orders"]]
     has_date_filter = bool(start or end)
     for batch in batches:
         window = batch.get("created_at")
@@ -693,7 +692,6 @@ async def summary_for_messenger(mensajero_id: str, *, start: datetime | None, en
         "pending_amounts": pending_amounts,
         "done_count": done_count,
         "done_amounts": done_amounts,
-        "delivery_chart": completed_delivery_chart(chart_orders, start=start, end=end),
         "km": round(km, 2),
         "batches": batches,
     }

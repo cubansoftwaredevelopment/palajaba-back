@@ -27,7 +27,7 @@ class MessengerDeliveryChartTests(unittest.TestCase):
             order(delivery_price=50, fee_amount=10),
             order(status="pending_confirmation", delivery_price=999),
             order(assignment_status="cancelled", delivery_price=999),
-            order(completed_at=datetime(2026, 11, 3, tzinfo=timezone.utc), delivery_price=999),
+            order(completed_at=datetime(2026, 11, 3, 14, 30, tzinfo=timezone.utc), delivery_price=999),
         ])
 
         self.assertEqual(result["mixed_currency_orders"], 0)

@@ -73,9 +73,28 @@ class RevenueSeries(BaseModel):
     points: list[SeriesPoint]
 
 
+class DeliveryFinancialPoint(BaseModel):
+    date: str
+    label: str
+    store_gain: float | None = None
+    courier_expense: float | None = None
+    total: float | None = None
+
+
+class DeliveryFinancialSeries(BaseModel):
+    currency: str
+    points: list[DeliveryFinancialPoint] = Field(default_factory=list)
+
+
+class DeliveryFinancialChart(BaseModel):
+    series: list[DeliveryFinancialSeries] = Field(default_factory=list)
+    mixed_currency_orders: int = 0
+
+
 class RevenueChart(BaseModel):
     series: list[RevenueSeries]
     delivery_series: list[RevenueSeries] = Field(default_factory=list)
+    delivery_chart: DeliveryFinancialChart = Field(default_factory=DeliveryFinancialChart)
 
 
 class TopSoldItem(BaseModel):

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from bson import ObjectId
@@ -9,6 +9,7 @@ from fastapi import HTTPException, status
 
 from app.database import (
     get_catalog_products_collection,
+    get_mensajeria_asignaciones_collection,
     get_orders_collection,
     get_product_popularity_events_collection,
     get_registrations_collection,
@@ -30,11 +31,12 @@ from app.seller_statistics.schemas import (
     ViewsByZone,
     ZoneView,
 )
+from app.seller_statistics.delivery_analytics import completed_delivery_chart_for_seller
 from app.constants import MUNICIPALITIES_BY_PROVINCE, PROVINCE_NAMES
 from app.subscriptions.service import STATISTICS_PLAN_REQUIRED_MESSAGE, seller_has_statistics
 from app.seller_statistics.stats import Granularity
 from app.statistics_admin.utils import parse_inclusive_dates, ranges_between
-from app.utils.datetime import to_utc_naive, utc_now
+from app.utils.datetime import APP_DISPLAY_TZ, to_utc_naive, utc_now
 
 HIGH_VIEWS_LOW_SALES_LIMIT = 10
 TOP_SOLD_LIMIT = 8
@@ -476,7 +478,7 @@ async def get_revenue(
     start: date | None,
     end: date | None,
 ) -> RevenueChart:
-    await _seller_doc(seller_id)
+    seller_doc = await _seller_doc(seller_id)
     range_start, range_end = resolve_window(granularity, start, end)
     orders = await _completed_orders(seller_id, range_start, range_end)
     ranges = ranges_between(range_start, range_end, granularity)
@@ -515,7 +517,65 @@ async def get_revenue(
         for currency, rows in sorted(delivery_by_currency.items())
         if sum(amount for _, amount in rows) > 0
     ]
-    return RevenueChart(series=series, delivery_series=delivery_series)
+
+    chart_start = start or range_start.date()
+    chart_end = end or (range_end - timedelta(microseconds=1)).date()
+    chart_start_utc = datetime(
+        chart_start.year,
+        chart_start.month,
+        chart_start.day,
+        tzinfo=APP_DISPLAY_TZ,
+    ).astimezone(timezone.utc).replace(tzinfo=None)
+    chart_end_local = chart_end + timedelta(days=1)
+    chart_end_utc = datetime(
+        chart_end_local.year,
+        chart_end_local.month,
+        chart_end_local.day,
+        tzinfo=APP_DISPLAY_TZ,
+    ).astimezone(timezone.utc).replace(tzinfo=None)
+    delivery_orders = await get_orders_collection().find(
+        {
+            "seller_id": seller_id,
+            "status": "completed",
+            "delivery_requested": True,
+            "completed_at": {"$gte": chart_start_utc, "$lt": chart_end_utc},
+        },
+        {
+            "seller_id": 1,
+            "status": 1,
+            "completed_at": 1,
+            "delivery_requested": 1,
+            "delivery_price": 1,
+            "delivery_currency": 1,
+            "payment_method": 1,
+        },
+    ).to_list(length=None)
+    order_ids = [order["_id"] for order in delivery_orders if order.get("_id") is not None]
+    assignments = []
+    if order_ids:
+        assignments = await get_mensajeria_asignaciones_collection().find(
+            {
+                "seller_id": seller_doc["_id"],
+                "order_id": {"$in": order_ids},
+                "status": "closed",
+            },
+            {
+                "seller_id": 1,
+                "order_id": 1,
+                "status": 1,
+                "fee_amount": 1,
+                "fee_currency": 1,
+                "updated_at": 1,
+            },
+        ).sort("updated_at", -1).to_list(length=None)
+    delivery_chart = completed_delivery_chart_for_seller(
+        delivery_orders,
+        assignments,
+        seller_id=seller_id,
+        start=chart_start,
+        end=chart_end,
+    )
+    return RevenueChart(series=series, delivery_series=delivery_series, delivery_chart=delivery_chart)
 
 
 async def get_top_sold(
