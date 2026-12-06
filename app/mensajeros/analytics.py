@@ -88,7 +88,10 @@ def completed_delivery_chart(
         if same_currency:
             # QvaPay's delivery price is the gross amount charged to the buyer.
             store_gain = delivery_price - fee_amount if is_qvapay else delivery_price
-            total = delivery_price if is_qvapay else delivery_price + fee_amount
+            # The total is always the store gain plus the courier's expense.
+            # For QvaPay, store_gain is net of the fee, so this still equals the
+            # gross delivery price. For other methods it adds the two amounts.
+            total = store_gain + fee_amount
         else:
             mixed_currency_orders += 1
             # A QvaPay net gain cannot be calculated across currencies without conversion.

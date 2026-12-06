@@ -62,6 +62,20 @@ class SellerDeliveryChartTests(unittest.TestCase):
         self.assertEqual(result["series"][0]["points"][0]["courier_expense"], 30.0)
         self.assertEqual(result["series"][0]["points"][0]["total"], 130.0)
 
+    def test_total_sums_store_gain_and_courier_expense(self):
+        result = completed_delivery_chart_for_seller(
+            [order(delivery_price=2000)],
+            [assignment(fee_amount=1000)],
+            seller_id=SELLER_ID,
+            start="2026-11-04",
+            end="2026-11-04",
+        )
+        point = result["series"][0]["points"][0]
+
+        self.assertEqual(point["store_gain"], 2000.0)
+        self.assertEqual(point["courier_expense"], 1000.0)
+        self.assertEqual(point["total"], 3000.0)
+
     def test_mixed_currency_keeps_expense_separate_and_omits_total(self):
         result = completed_delivery_chart_for_seller(
             [order()],
