@@ -790,13 +790,16 @@ async def start_route(mensajero_id: str, batch_id: str, vehicle_id: str, client_
         if not buyer_id or buyer_id in seen:
             continue
         seen.add(buyer_id)
-        await publish_customer_notification(buyer_id, {
-            "id": f"route-{batch['_id']}-{buyer_id}",
-            "title": "Tu pedido va en camino",
-            "content": "El mensajero comenzó la ruta.",
-            "kind": "courier_route",
-            "order_id": order["id"],
-        })
+        from app.payments.service import _notify_customer
+
+        await _notify_customer(
+            buyer_id,
+            order["id"],
+            "Tu pedido va en camino",
+            "El mensajero comenzó la ruta.",
+            "courier_route",
+            sms=False,
+        )
     return public
 
 

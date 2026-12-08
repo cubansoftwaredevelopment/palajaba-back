@@ -6,20 +6,19 @@ PRODUCT_DISCOUNT_PLAN_REQUIRED_MESSAGE = (
     "Los descuentos de producto están disponibles en los planes Pro y Premium."
 )
 
-DEFAULT_STOCK_QUANTITY = 100
 STOCK_UNITS = ("kg", "g", "lb", "oz", "L", "ml", "U")
 
 
-def public_stock(doc: dict) -> tuple[int, str]:
+def public_stock(doc: dict) -> tuple[int | None, str]:
     raw = doc.get("stock_quantity")
     if raw is None:
-        amount = DEFAULT_STOCK_QUANTITY
+        amount = None
     else:
         try:
             amount = int(raw)
         except (TypeError, ValueError):
-            amount = DEFAULT_STOCK_QUANTITY
-    if amount < 0:
+            amount = None
+    if amount is not None and amount < 0:
         amount = 0
     unit = str(doc.get("stock_unit") or "U").strip()
     if unit not in STOCK_UNITS:
@@ -27,9 +26,9 @@ def public_stock(doc: dict) -> tuple[int, str]:
     return amount, unit
 
 
-def parse_stock_fields(quantity: object, unit: object) -> tuple[int, str]:
+def parse_stock_fields(quantity: object, unit: object) -> tuple[int | None, str]:
     if quantity is None or (isinstance(quantity, str) and not quantity.strip()):
-        amount = DEFAULT_STOCK_QUANTITY
+        amount = None
     else:
         try:
             amount = int(str(quantity).strip())
@@ -38,7 +37,7 @@ def parse_stock_fields(quantity: object, unit: object) -> tuple[int, str]:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="El stock debe ser un número entero.",
             ) from exc
-    if amount < 0 or amount > 1_000_000:
+    if amount is not None and (amount < 0 or amount > 1_000_000):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="El stock debe estar entre 0 y 1000000.",

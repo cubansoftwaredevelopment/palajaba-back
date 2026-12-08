@@ -847,7 +847,7 @@ def _same_catalog_product(
     sales_areas: list[dict[str, Any]],
     view_only: bool,
     is_available: bool,
-    stock_quantity: int,
+    stock_quantity: int | None,
     stock_unit: str,
     unit_amount: float | None,
     images: list[dict[str, Any]],
@@ -878,7 +878,7 @@ def _same_catalog_product(
     if bool(doc.get("is_available")) != bool(is_available):
         return False
     stored_stock, stored_unit = public_stock(doc)
-    if stored_stock != int(stock_quantity) or stored_unit != stock_unit:
+    if stored_stock != stock_quantity or stored_unit != stock_unit:
         return False
     if public_unit_amount(doc) != unit_amount:
         return False
@@ -990,7 +990,7 @@ async def create_catalog_product(
     )
     normalized_stock, normalized_unit = parse_stock_fields(stock_quantity, stock_unit)
     normalized_unit_amount = parse_unit_amount(unit_amount, normalized_unit)
-    available = bool(is_available) and normalized_stock > 0
+    available = bool(is_available) and (normalized_stock is None or normalized_stock > 0)
     candidates = await products.find(
         {
             "seller_id": seller_id,
@@ -1302,7 +1302,7 @@ async def update_catalog_product(
 
     normalized_stock, normalized_unit = parse_stock_fields(stock_quantity, stock_unit)
     normalized_unit_amount = parse_unit_amount(unit_amount, normalized_unit)
-    available = bool(is_available) and normalized_stock > 0
+    available = bool(is_available) and (normalized_stock is None or normalized_stock > 0)
     now = to_utc_naive(utc_now())
     update_fields: dict[str, Any] = {
         "name": normalized_name,
