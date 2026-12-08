@@ -27,10 +27,15 @@ PRICE_PAGE_CAP = 2000
 
 
 def marketplace_sort_mode(sort: str | None) -> str:
-    return "price" if str(sort or "").strip().lower() == "price" else "popularity"
+    value = str(sort or "").strip().lower()
+    if value == "price":
+        return "price"
+    if value == "price_desc":
+        return "price_desc"
+    return "popularity"
 
 
-def _cup_sale_key(doc: dict[str, Any], rates: dict[str, float]) -> tuple[float, str]:
+def _cup_sale_key(doc: dict[str, Any], rates: dict[str, float], *, descending: bool = False) -> tuple[int, float, str]:
     currency = str(doc.get("base_currency") or "CUP").upper()
     try:
         base = float(doc.get("base_price") or 0)
@@ -38,9 +43,11 @@ def _cup_sale_key(doc: dict[str, Any], rates: dict[str, float]) -> tuple[float, 
         base = 0.0
     amount = discounted_amount(base, stored_discount_percent(doc), currency=currency)
     rate = rates.get(currency) or (rates.get("USD") if currency == "QUSD" else None)
+    name = str(doc.get("name") or "").casefold()
     if not rate:
-        return (float("inf"), str(doc.get("name") or "").casefold())
-    return (amount * float(rate), str(doc.get("name") or "").casefold())
+        return (1, 0.0, name)
+    cup = amount * float(rate)
+    return (0, -cup if descending else cup, name)
 
 
 async def page_sorted_products(
@@ -51,7 +58,8 @@ async def page_sorted_products(
     offset: int,
     limit: int,
 ) -> list[dict[str, Any]]:
-    if marketplace_sort_mode(sort) != "price":
+    mode = marketplace_sort_mode(sort)
+    if mode == "popularity":
         return await (
             products_col.find(query)
             .sort(MARKETPLACE_PRODUCT_SORT)
@@ -61,7 +69,7 @@ async def page_sorted_products(
         )
     docs = await products_col.find(query).limit(PRICE_PAGE_CAP).to_list(length=PRICE_PAGE_CAP)
     rates = get_cup_per_unit()
-    docs.sort(key=lambda doc: _cup_sale_key(doc, rates))
+    docs.sort(key=lambda doc: _cup_sale_key(doc, rates, descending=mode == "price_desc"))
     return docs[offset : offset + limit]
 
 
