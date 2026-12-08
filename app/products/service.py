@@ -56,6 +56,7 @@ from app.utils.datetime import to_utc_naive, utc_now
 
 MAX_PRODUCTS_PER_CATEGORY = 100
 MAX_PRODUCT_IMAGES = 6
+MAX_PRODUCT_DESCRIPTION = 1000
 ORDERED_PRODUCT_PREVIEW_LIMIT = 12
 ORDERED_PRODUCT_SEARCH_LIMIT = 40
 
@@ -948,10 +949,10 @@ async def create_catalog_product(
     cleaned_description = None
     if description:
         cleaned_description = description.strip() or None
-        if cleaned_description and len(cleaned_description) > 500:
+        if cleaned_description and len(cleaned_description) > MAX_PRODUCT_DESCRIPTION:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="La descripción no puede superar 500 caracteres.",
+                detail=f"La descripción no puede superar {MAX_PRODUCT_DESCRIPTION} caracteres.",
             )
 
     uploads = _named_uploads(photo, photos)
@@ -1131,10 +1132,10 @@ def _validate_product_payload(
     cleaned_description = None
     if description:
         cleaned_description = description.strip() or None
-        if cleaned_description and len(cleaned_description) > 500:
+        if cleaned_description and len(cleaned_description) > MAX_PRODUCT_DESCRIPTION:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="La descripción no puede superar 500 caracteres.",
+                detail=f"La descripción no puede superar {MAX_PRODUCT_DESCRIPTION} caracteres.",
             )
 
     return normalized_name, cleaned_description, float(base_price), normalized_currency, accepted_currencies
