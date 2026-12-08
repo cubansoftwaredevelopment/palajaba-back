@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, Query
 
@@ -19,9 +19,11 @@ async def list_my_notifications(
     date_to: date | None = None,
     offset: int | None = Query(default=None, ge=0),
     limit: int | None = Query(default=None, ge=1, le=50),
+    before: datetime | None = Query(default=None),
+    unread: bool = Query(default=False),
     seller_payload: dict = Depends(require_seller),
 ):
-    if offset is None and limit is None:
+    if offset is None and limit is None and before is None and not unread:
         return await service.list_seller_notifications(
             seller_payload["seller_id"],
             date_from=date_from,
@@ -33,6 +35,8 @@ async def list_my_notifications(
         limit=limit or 10,
         date_from=date_from,
         date_to=date_to,
+        before=before,
+        unread=unread,
     )
 
 

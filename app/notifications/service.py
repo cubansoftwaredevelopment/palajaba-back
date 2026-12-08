@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from bson import ObjectId
@@ -1163,6 +1163,18 @@ async def list_seller_notifications(
     return await _public_notifications(docs)
 
 
+def _query_before(query: dict[str, Any], before: datetime | None) -> dict[str, Any]:
+    if before is None:
+        return query
+    moment = to_utc_naive(before)
+    page_query = dict(query)
+    created = dict(page_query.get("created_at") or {})
+    current = created.get("$lt")
+    created["$lt"] = moment if current is None or moment < current else current
+    page_query["created_at"] = created
+    return page_query
+
+
 async def list_seller_notifications_page(
     seller_id: str,
     *,
@@ -1170,9 +1182,11 @@ async def list_seller_notifications_page(
     limit: int = 10,
     date_from: date | None = None,
     date_to: date | None = None,
+    before: datetime | None = None,
+    unread: bool = False,
 ) -> dict[str, Any]:
     page_size = max(1, min(limit, 50))
-    safe_offset = max(0, offset)
+    safe_offset = 0 if before is not None else max(0, offset)
     await ensure_subscription_expiring_notifications()
 
     try:
@@ -1184,26 +1198,30 @@ async def list_seller_notifications_page(
         ) from exc
 
     query: dict[str, Any] = {"seller_id": seller_object_id}
+    if unread and date_from is None and date_to is None:
+        query["read_at"] = None
     created_bounds = created_at_bounds(date_from, date_to)
     if created_bounds:
         query["created_at"] = created_bounds
 
     collection = get_notifications_collection()
     total = await collection.count_documents(query)
+    page_query = _query_before(query, before)
     docs = (
-        await collection.find(query)
+        await collection.find(page_query)
         .sort("created_at", DESCENDING)
         .skip(safe_offset)
-        .limit(page_size)
-        .to_list(length=page_size)
+        .limit(page_size + 1)
+        .to_list(length=page_size + 1)
     )
-    items = await _public_notifications(docs)
+    has_more = len(docs) > page_size
+    items = await _public_notifications(docs[:page_size])
     return {
         "items": items,
         "total": total,
         "offset": safe_offset,
         "limit": page_size,
-        "has_more": safe_offset + len(items) < total,
+        "has_more": has_more,
     }
 
 

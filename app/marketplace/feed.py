@@ -326,6 +326,7 @@ async def list_home_feed(
     section_offset: int = 0,
     municipios_adicionales: list[str] | None = None,
     currency: str | None = None,
+    sort: str | None = None,
 ) -> MarketplaceHomeFeedPublic:
     currency = _normalize_display_currencies(currency)
     province_name, municipality_name = _validate_location_ids(province_id, municipality_id)

@@ -64,6 +64,7 @@ async def get_marketplace_home_feed(
     offset: int = Query(0, ge=0),
     municipios_adicionales: list[str] | None = Query(default=None),
     currency: list[str] | None = Query(default=None),
+    sort: str | None = Query(default=None),
 ):
     try:
         return await list_home_feed(
@@ -74,6 +75,7 @@ async def get_marketplace_home_feed(
             section_offset=offset,
             municipios_adicionales=municipios_adicionales,
             currency=currency,
+            sort=sort,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -141,6 +143,7 @@ async def list_marketplace_category_products(
     offset: int = Query(0, ge=0),
     municipios_adicionales: list[str] | None = Query(default=None),
     currency: list[str] | None = Query(default=None),
+    sort: str | None = Query(default=None),
 ):
     try:
         return await list_category_products(
@@ -151,6 +154,7 @@ async def list_marketplace_category_products(
             offset=offset,
             municipios_adicionales=municipios_adicionales,
             currency=currency,
+            sort=sort,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -218,6 +222,7 @@ async def search_marketplace_products(
     offset: int = Query(0, ge=0),
     municipios_adicionales: list[str] | None = Query(default=None),
     currency: list[str] | None = Query(default=None),
+    sort: str | None = Query(default=None),
     store_slug: str | None = Query(default=None),
     gestor_username: str | None = Query(default=None),
 ):
@@ -231,6 +236,7 @@ async def search_marketplace_products(
             offset=offset,
             municipios_adicionales=municipios_adicionales,
             currency=currency,
+            sort=sort,
             store_slug=store_slug,
             gestor_username=gestor_username,
         )

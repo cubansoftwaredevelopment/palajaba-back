@@ -16,6 +16,7 @@ from app.marketplace.queries import (
     _build_marketplace_products_query,
     _extra_buyer_municipality_ids,
     _seller_store_product_query,
+    page_sorted_products,
 )
 from app.marketplace.sellers import _build_marketplace_seller_context, _resolve_store_catalog_seller
 from app.marketplace.utils import (
@@ -84,12 +85,12 @@ async def _search_store_catalog(
         product_docs: list[dict[str, Any]] = []
     else:
         total_products = await products_col.count_documents(match_query)
-        product_docs = (
-            await products_col.find(match_query)
-            .sort(MARKETPLACE_PRODUCT_SORT)
-            .skip(safe_offset)
-            .limit(page_size)
-            .to_list(length=page_size)
+        product_docs = await page_sorted_products(
+            products_col,
+            match_query,
+            sort=sort,
+            offset=safe_offset,
+            limit=page_size,
         )
 
     products: list[MarketplaceProductPublic] = []
@@ -135,6 +136,7 @@ async def search_products(
     offset: int = 0,
     municipios_adicionales: list[str] | None = None,
     currency: str | None = None,
+    sort: str | None = None,
     store_slug: str | None = None,
     gestor_username: str | None = None,
 ) -> MarketplaceSearchPublic:
@@ -164,6 +166,7 @@ async def search_products(
             limit=limit,
             offset=offset,
             currency=currency,
+            sort=sort,
             municipios_adicionales=municipios_adicionales,
         )
 
@@ -197,12 +200,12 @@ async def search_products(
         product_docs: list[dict[str, Any]] = []
     else:
         total_products = await products_col.count_documents(match_query)
-        product_docs = (
-            await products_col.find(match_query)
-            .sort(MARKETPLACE_PRODUCT_SORT)
-            .skip(safe_offset)
-            .limit(page_size)
-            .to_list(length=page_size)
+        product_docs = await page_sorted_products(
+            products_col,
+            match_query,
+            sort=sort,
+            offset=safe_offset,
+            limit=page_size,
         )
 
     products = [

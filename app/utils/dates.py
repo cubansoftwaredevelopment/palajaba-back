@@ -2,7 +2,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from fastapi import HTTPException, status
 
-from app.utils.datetime import to_utc_naive
+from app.utils.datetime import APP_DISPLAY_TZ, to_utc_naive
 
 
 def parse_subscription_end(value: str | date | datetime | None) -> datetime | None:

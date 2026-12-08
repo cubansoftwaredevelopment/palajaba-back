@@ -6,10 +6,13 @@ from bson.errors import InvalidId
 from app.database import get_catalog_categories_collection, get_catalog_products_collection
 from app.products.sales_areas import sales_area_match_clause
 from app.categories.service import business_category_source_ids, normalize_business_category_id
+from app.exchange_rates.service import get_cup_per_unit
 from app.products.utils import (
     MARKETPLACE_PRODUCT_SORT,
+    discounted_amount,
     mongo_sort_for_product_mode,
     sort_product_docs,
+    stored_discount_percent,
 )
 from app.marketplace.sellers import _qvapay_seller_ids, _seller_has_qvapay
 from app.marketplace.utils import (
@@ -19,6 +22,48 @@ from app.marketplace.utils import (
     _search_text_filter,
     _selected_sales_area_municipality_ids,
 )
+
+PRICE_PAGE_CAP = 2000
+
+
+def marketplace_sort_mode(sort: str | None) -> str:
+    return "price" if str(sort or "").strip().lower() == "price" else "popularity"
+
+
+def _cup_sale_key(doc: dict[str, Any], rates: dict[str, float]) -> tuple[float, str]:
+    currency = str(doc.get("base_currency") or "CUP").upper()
+    try:
+        base = float(doc.get("base_price") or 0)
+    except (TypeError, ValueError):
+        base = 0.0
+    amount = discounted_amount(base, stored_discount_percent(doc), currency=currency)
+    rate = rates.get(currency) or (rates.get("USD") if currency == "QUSD" else None)
+    if not rate:
+        return (float("inf"), str(doc.get("name") or "").casefold())
+    return (amount * float(rate), str(doc.get("name") or "").casefold())
+
+
+async def page_sorted_products(
+    products_col,
+    query: dict[str, Any],
+    *,
+    sort: str | None,
+    offset: int,
+    limit: int,
+) -> list[dict[str, Any]]:
+    if marketplace_sort_mode(sort) != "price":
+        return await (
+            products_col.find(query)
+            .sort(MARKETPLACE_PRODUCT_SORT)
+            .skip(offset)
+            .limit(limit)
+            .to_list(length=limit)
+        )
+    docs = await products_col.find(query).limit(PRICE_PAGE_CAP).to_list(length=PRICE_PAGE_CAP)
+    rates = get_cup_per_unit()
+    docs.sort(key=lambda doc: _cup_sale_key(doc, rates))
+    return docs[offset : offset + limit]
+
 
 def _currency_acceptance_clause(currency: str | list[str] | None) -> dict[str, Any] | None:
     currencies = _equivalent_currencies(_normalize_display_currencies(currency))
@@ -297,6 +342,7 @@ async def _list_category_product_docs(
     *,
     pickup_seller_ids: list[str] | None = None,
     currency: str | None = None,
+    sort: str | None = None,
     limit: int,
     offset: int,
     province_id: str | None = None,
@@ -317,13 +363,7 @@ async def _list_category_product_docs(
     if query.get("_id"):
         return []
 
-    cursor = (
-        products_col.find(query)
-        .sort(MARKETPLACE_PRODUCT_SORT)
-        .skip(offset)
-        .limit(limit)
-    )
-    return await cursor.to_list(length=limit)
+    return await page_sorted_products(products_col, query, sort=sort, offset=offset, limit=limit)
 
 async def _get_local_category_doc(seller_id: str, category_id: str) -> dict[str, Any]:
     try:

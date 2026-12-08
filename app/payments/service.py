@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 from urllib.parse import urlparse
@@ -771,6 +771,18 @@ def _customer_notification_public(doc: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _query_before(query: dict[str, Any], before: datetime | None) -> dict[str, Any]:
+    if before is None:
+        return query
+    moment = to_utc_naive(before)
+    page_query = dict(query)
+    created = dict(page_query.get("created_at") or {})
+    current = created.get("$lt")
+    created["$lt"] = moment if current is None or moment < current else current
+    page_query["created_at"] = created
+    return page_query
+
+
 async def list_customer_notifications_page(
     customer_id: str,
     *,
@@ -778,24 +790,33 @@ async def list_customer_notifications_page(
     limit: int = 10,
     date_from: date | None = None,
     date_to: date | None = None,
+    before: datetime | None = None,
+    unread: bool = False,
 ) -> dict[str, Any]:
     page_size = max(1, min(limit, 50))
-    safe_offset = max(0, offset)
-    query: dict[str, Any] = {"customer_id": _oid(customer_id, "Cliente no encontrado.")}
+    safe_offset = 0 if before is not None else max(0, offset)
+    customer_oid = _oid(customer_id, "Cliente no encontrado.")
+    query: dict[str, Any] = {"customer_id": customer_oid}
+    if unread:
+        query["read_at"] = None
     created_bounds = created_at_bounds(date_from, date_to)
     if created_bounds:
         query["created_at"] = created_bounds
     collection = get_customer_notifications_collection()
     total = await collection.count_documents(query)
-    docs = await collection.find(query).sort("created_at", -1).skip(safe_offset).limit(page_size).to_list(length=page_size)
-    enriched = await _attach_customer_notice_senders(docs)
+    unread_total = await collection.count_documents({"customer_id": customer_oid, "read_at": None})
+    page_query = _query_before(query, before)
+    docs = await collection.find(page_query).sort("created_at", -1).skip(safe_offset).limit(page_size + 1).to_list(length=page_size + 1)
+    has_more = len(docs) > page_size
+    enriched = await _attach_customer_notice_senders(docs[:page_size])
     items = [_customer_notification_public(doc) for doc in enriched]
     return {
         "items": items,
         "total": total,
+        "unread_total": unread_total,
         "offset": safe_offset,
         "limit": page_size,
-        "has_more": safe_offset + len(items) < total,
+        "has_more": has_more,
     }
 
 

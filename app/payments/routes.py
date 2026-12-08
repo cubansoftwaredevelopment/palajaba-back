@@ -2,7 +2,7 @@ import json
 import logging
 from typing import Any
 
-from datetime import date
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 
@@ -283,9 +283,11 @@ async def list_customer_order_notifications(
     limit: int | None = Query(default=None, ge=1, le=50),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
+    before: datetime | None = Query(default=None),
+    unread: bool = Query(default=False),
     customer: dict = Depends(require_customer),
 ):
-    if offset is None and limit is None and date_from is None and date_to is None:
+    if offset is None and limit is None and date_from is None and date_to is None and before is None and not unread:
         return await service.list_customer_notifications(customer["customer_id"])
     return await service.list_customer_notifications_page(
         customer["customer_id"],
@@ -293,6 +295,8 @@ async def list_customer_order_notifications(
         limit=limit or 10,
         date_from=date_from,
         date_to=date_to,
+        before=before,
+        unread=unread,
     )
 
 

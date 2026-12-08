@@ -566,14 +566,37 @@ async def list_customer_orders(customer_id: str, *, offset: int = 0, limit: int 
             items.append(item_data)
         return items
 
-    from app.database import get_mensajeria_asignaciones_collection
+    from app.database import get_mensajeria_asignaciones_collection, get_mensajeros_collection
+    from app.utils.phone import to_e164
     fee_by_order = {}
+    store_phone_by_id = {}
+    messenger_phone_by_id = {}
     if docs:
         assignments = await get_mensajeria_asignaciones_collection().find(
             {"order_id": {"$in": [doc["_id"] for doc in docs]}, "status": {"$ne": "cancelled"}},
-            {"order_id": 1, "fee_amount": 1, "fee_currency": 1},
-        ).to_list(length=len(docs))
-        fee_by_order = {item["order_id"]: item for item in assignments}
+            {"order_id": 1, "fee_amount": 1, "fee_currency": 1, "mensajero_id": 1, "created_at": 1},
+        ).sort("created_at", -1).to_list(length=500)
+        for item in assignments:
+            fee_by_order.setdefault(item["order_id"], item)
+        seller_ids = []
+        for doc in docs:
+            try:
+                seller_ids.append(ObjectId(str(doc.get("seller_id") or "")))
+            except Exception:
+                continue
+        if seller_ids:
+            sellers = await get_registrations_collection().find(
+                {"_id": {"$in": seller_ids}},
+                {"phone": 1},
+            ).to_list(length=len(seller_ids))
+            store_phone_by_id = {str(seller["_id"]): to_e164(seller.get("phone")) for seller in sellers}
+        messenger_ids = list({item["mensajero_id"] for item in fee_by_order.values() if item.get("mensajero_id")})
+        if messenger_ids:
+            messengers = await get_mensajeros_collection().find(
+                {"_id": {"$in": messenger_ids}},
+                {"phone": 1},
+            ).to_list(length=len(messenger_ids))
+            messenger_phone_by_id = {messenger["_id"]: to_e164(messenger.get("phone")) for messenger in messengers}
     items = [
         {
             "id": str(doc["_id"]), "store_id": doc["seller_id"], "store_name": doc["store_name"],
@@ -582,6 +605,8 @@ async def list_customer_orders(customer_id: str, *, offset: int = 0, limit: int 
             "delivery_currency": doc.get("delivery_currency"),
             "courier_fee_amount": (fee_by_order.get(doc["_id"]) or {}).get("fee_amount"),
             "courier_fee_currency": (fee_by_order.get(doc["_id"]) or {}).get("fee_currency"),
+            "store_phone": store_phone_by_id.get(str(doc.get("seller_id") or "")) or None,
+            "messenger_phone": messenger_phone_by_id.get((fee_by_order.get(doc["_id"]) or {}).get("mensajero_id")) or None,
             "created_at": doc["created_at"],
             "updated_at": doc["updated_at"], "completed_at": doc.get("completed_at"),
             "payment_method": doc.get("payment_method") or "contact",
@@ -599,6 +624,10 @@ async def list_customer_orders(customer_id: str, *, offset: int = 0, limit: int 
         "has_more": safe_offset + len(items) < total,
         "has_attention": attention > 0,
         "has_processing": processing > 0,
+        "pending_count": await orders.count_documents({
+            "buyer_id": customer_id,
+            "status": {"$in": ["pending_confirmation", "in_transit"]},
+        }),
     }
 
 

@@ -34,7 +34,7 @@ from app.mensajeros.utils import ACTIVE_ASSIGNMENT, VEHICLE_TYPES, distance_km, 
 from app.notifications.service import notify_seller_notice
 from app.payments.qvapay import verify_qvapay_username
 from app.utils.datetime import to_utc_naive, utc_now
-from app.utils.phone import normalize_phone_digits, phone_display
+from app.utils.phone import normalize_phone_digits, phone_display, to_e164
 
 OPEN_ASSIGNMENT = ("assigned", "in_route", "closed")
 
@@ -471,7 +471,7 @@ def _order_brief(order: dict) -> dict:
         "address": delivery.get("address") or "",
         "latitude": delivery.get("latitude"),
         "longitude": delivery.get("longitude"),
-        "phone": delivery.get("phone_primary") or order.get("buyer_phone"),
+        "phone": to_e164(delivery.get("phone_primary") or order.get("buyer_phone")),
         "items": [
             {"name": item.get("name") or "Producto", "quantity": int(item.get("quantity") or 1)}
             for item in (order.get("items") or [])
@@ -608,6 +608,11 @@ async def _batch_public(batch: dict | None) -> dict:
     if not batch:
         raise HTTPException(status_code=404, detail="No encontramos esa mensajería.")
     assignments = await get_mensajeria_asignaciones_collection().find({"batch_id": batch["_id"]}).to_list(length=100)
+    seller = None
+    if batch.get("seller_id"):
+        seller = await get_registrations_collection().find_one({"_id": batch["seller_id"]}, {"phone": 1, "store_name": 1})
+    store_phone = to_e164((seller or {}).get("phone"))
+    store_name = str((seller or {}).get("store_name") or "").strip()
     orders = []
     for assignment in assignments:
         order = await get_orders_collection().find_one({"_id": assignment["order_id"]})
@@ -622,6 +627,8 @@ async def _batch_public(batch: dict | None) -> dict:
             "fee_currency": assignment.get("fee_currency"),
             "evidence": assignment.get("evidence"),
             "qvapay_paid": bool(assignment.get("qvapay_transfer_id")),
+            "store_phone": store_phone,
+            "store_name": str(order.get("store_name") or store_name).strip(),
         })
         orders.append(brief)
     points = await get_mensajeria_puntos_collection().find({"batch_id": batch["_id"]}).sort("recorded_at", ASCENDING).to_list(length=2000)
