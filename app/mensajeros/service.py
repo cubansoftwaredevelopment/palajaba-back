@@ -467,11 +467,13 @@ def _order_brief(order: dict) -> dict:
     return {
         "id": str(order["_id"]),
         "code": str(order["_id"])[-6:].upper(),
-        "buyer_name": order.get("buyer_name") or delivery.get("recipient_name") or "Cliente",
+        "buyer_name": delivery.get("recipient_name") or order.get("buyer_name") or "Cliente",
         "address": delivery.get("address") or "",
         "latitude": delivery.get("latitude"),
         "longitude": delivery.get("longitude"),
         "phone": to_e164(delivery.get("phone_primary") or order.get("buyer_phone")),
+        "phone_secondary": to_e164(delivery.get("phone_secondary")),
+        "notes": str(delivery.get("notes") or "").strip(),
         "items": [
             {"name": item.get("name") or "Producto", "quantity": int(item.get("quantity") or 1)}
             for item in (order.get("items") or [])
@@ -894,7 +896,7 @@ async def _notify_nearby_customers(batch: dict, lat: float, lng: float) -> None:
         if claimed.modified_count != 1:
             continue
         delivery = (order or {}).get("delivery") or {}
-        buyer_name = str((order or {}).get("buyer_name") or delivery.get("recipient_name") or "").strip()
+        buyer_name = str(delivery.get("recipient_name") or (order or {}).get("buyer_name") or "").strip()
         await notify_seller_notice(
             batch["seller_id"],
             title="Mensajero cerca del cliente",
@@ -957,7 +959,7 @@ async def courier_evidence_pdf(order_id: str, *, seller_id: str | None = None, m
     payload = {
         "code": str(order["_id"])[-6:].upper(),
         "store_name": str((seller or {}).get("store_name") or ""),
-        "buyer_name": order.get("buyer_name") or delivery.get("recipient_name") or "Cliente",
+        "buyer_name": delivery.get("recipient_name") or order.get("buyer_name") or "Cliente",
         "address": delivery.get("address") or "",
         "messenger_name": messenger_name,
         "note": note,
