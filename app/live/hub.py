@@ -39,6 +39,7 @@ class LiveHub:
 
 hub = LiveHub()
 customer_hub = LiveHub()
+messenger_hub = LiveHub()
 
 
 async def publish_app_release_update(release: dict) -> None:
@@ -119,5 +120,20 @@ async def publish_customer_notification(customer_id: str, notification: dict) ->
             kind=kind,
             store_name=store_name or None,
         )
+    except Exception:
+        return
+
+
+async def publish_mensajero_notification(mensajero_id: str, notification: dict) -> None:
+    """Entrega el aviso al panel abierto del mensajero. El push va aparte y no hay SMS."""
+    try:
+        await messenger_hub.send(str(mensajero_id), {
+            "type": "mensajero_notification",
+            "notification": jsonable_encoder(notification),
+        })
+        await messenger_hub.send(str(mensajero_id), {
+            "type": "mensajero_data_update",
+            "resources": ["summary"],
+        })
     except Exception:
         return

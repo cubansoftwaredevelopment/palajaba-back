@@ -584,8 +584,9 @@ async def list_customer_orders(customer_id: str, *, offset: int = 0, limit: int 
     query = {"buyer_id": customer_id}
     total = await orders.count_documents(query)
     docs = await orders.find(query).sort([("created_at", -1), ("_id", -1)]).skip(safe_offset).limit(page_size).to_list(length=page_size)
-    from app.mensajeros.service import mark_started_orders_in_transit
+    from app.mensajeros.service import mark_started_orders_in_transit, route_started_order_ids
     transit_ids = await mark_started_orders_in_transit([doc["_id"] for doc in docs if doc.get("status") == "pending_confirmation"])
+    started_routes = await route_started_order_ids([doc["_id"] for doc in docs])
     for doc in docs:
         if doc["_id"] in transit_ids:
             doc["status"] = "in_transit"
@@ -672,6 +673,7 @@ async def list_customer_orders(customer_id: str, *, offset: int = 0, limit: int 
             "created_at": doc["created_at"],
             "updated_at": doc["updated_at"], "completed_at": doc.get("completed_at"),
             "payment_method": doc.get("payment_method") or "contact",
+            "route_started": doc["_id"] in started_routes or doc.get("status") == "in_transit",
             "qvapay": _customer_order_qvapay_public(doc.get("qvapay")),
             "store_agreements": doc.get("store_agreements") if isinstance(doc.get("store_agreements"), dict) else None,
             "platform_terms": doc.get("platform_terms") if isinstance(doc.get("platform_terms"), dict) else None,
@@ -690,6 +692,126 @@ async def list_customer_orders(customer_id: str, *, offset: int = 0, limit: int 
             "buyer_id": customer_id,
             "status": {"$in": ["pending_confirmation", "in_transit"]},
         }),
+    }
+
+
+def _evidence_delivered(order: dict[str, Any]) -> bool:
+    qvapay = order.get("qvapay") if isinstance(order.get("qvapay"), dict) else {}
+    evidence = qvapay.get("evidence") if isinstance(qvapay.get("evidence"), dict) else {}
+    if evidence.get("sent_at") or evidence.get("status") in {"pending", "accepted", "rejected", "expired", "closed"}:
+        return True
+    history = qvapay.get("evidence_history")
+    return isinstance(history, list) and bool(history)
+
+
+async def _close_dispute_after_customer_cancel(order_id: ObjectId) -> None:
+    now = to_utc_naive(utc_now())
+    await get_disputes_collection().update_one(
+        {"order_id": order_id, "status": "open"},
+        {"$set": {
+            "status": "resolved",
+            "resolution": "customer_cancel",
+            "winner": "buyer",
+            "reason": "El cliente canceló el pedido antes de que comenzara la ruta.",
+            "resolved_at": now,
+            "updated_at": now,
+        }},
+    )
+
+
+async def cancel_customer_order(customer_id: str, order_id: str) -> dict[str, Any]:
+    try:
+        order_oid = ObjectId(order_id)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado.") from exc
+    order = await get_orders_collection().find_one({"_id": order_oid, "buyer_id": str(customer_id)})
+    if not order:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado.")
+    if order.get("status") in {"completed", "cancelled", "in_transit"}:
+        detail = "La ruta ya comenzó. Este pedido ya no se puede cancelar." if order.get("status") == "in_transit" else "Este pedido ya no se puede cancelar."
+        raise HTTPException(status_code=409, detail=detail)
+
+    from app.mensajeros.service import (
+        couriers_assigned_before_start,
+        notify_couriers_of_customer_cancel,
+        release_order_assignments,
+        route_started_order_ids,
+    )
+
+    if order_oid in await route_started_order_ids([order_oid]):
+        raise HTTPException(status_code=409, detail="La ruta ya comenzó. Este pedido ya no se puede cancelar.")
+    if _evidence_delivered(order):
+        raise HTTPException(status_code=409, detail="La evidencia ya se entregó. Este pedido ya no se puede cancelar.")
+
+    qvapay = order.get("qvapay") if isinstance(order.get("qvapay"), dict) else {}
+    paid = order.get("payment_method") == "qvapay" and qvapay.get("payment_status") == "paid"
+    refund_amount = None
+    if paid:
+        from app.payments.refunds import refund_charged_amount_for_customer_cancel
+
+        refund_amount = await refund_charged_amount_for_customer_cancel(order)
+    else:
+        now = to_utc_naive(utc_now())
+        updates: dict[str, Any] = {
+            "status": "cancelled",
+            "cancelled_at": now,
+            "cancelled_by": "customer",
+            "updated_at": now,
+        }
+        if order.get("payment_method") == "qvapay" and qvapay.get("payment_status") in {"not_invoiced", "awaiting_payment"}:
+            updates["qvapay.payment_status"] = "cancelled"
+        result = await get_orders_collection().update_one(
+            {"_id": order_oid, "buyer_id": str(customer_id), "status": "pending_confirmation"},
+            {"$set": updates},
+        )
+        if result.modified_count != 1:
+            raise HTTPException(status_code=409, detail="Este pedido ya no se puede cancelar.")
+
+    waiting_couriers = await couriers_assigned_before_start(order_oid)
+    await release_order_assignments([order_oid], status="cancelled")
+    await notify_couriers_of_customer_cancel(order_oid, waiting_couriers)
+    await _close_dispute_after_customer_cancel(order_oid)
+
+    order_code = str(order_oid)[-6:].upper()
+    from app.payments.service import _notify_customer, _notify_seller
+
+    if refund_amount is not None:
+        amount_label = f"{refund_amount:.2f}"
+        await _notify_customer(
+            customer_id,
+            str(order_oid),
+            "Pedido cancelado",
+            f"Cancelamos el pedido #{order_code} y devolvimos {amount_label} USD a tu QvaPay.",
+            "order_cancelled",
+        )
+        await _notify_seller(
+            order.get("seller_id"),
+            str(order_oid),
+            "El cliente canceló el pedido",
+            f"El cliente canceló el pedido #{order_code}. Se devolvió el pago completo.",
+            "order_cancelled",
+        )
+    else:
+        await _notify_customer(
+            customer_id,
+            str(order_oid),
+            "Pedido cancelado",
+            f"Cancelamos el pedido #{order_code}.",
+            "order_cancelled",
+        )
+        await _notify_seller(
+            order.get("seller_id"),
+            str(order_oid),
+            "El cliente canceló el pedido",
+            f"El cliente canceló el pedido #{order_code}.",
+            "order_cancelled",
+        )
+    from app.live.hub import publish_seller_data_update
+    await publish_seller_data_update(str(order.get("seller_id") or ""), "orders", "products")
+    return {
+        "cancelled": True,
+        "refunded": refund_amount is not None,
+        "refund_amount_usd": refund_amount,
     }
 
 

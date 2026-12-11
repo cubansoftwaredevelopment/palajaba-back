@@ -6,7 +6,7 @@ from typing import Any
 from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import HTTPException, status
-from pymongo import ASCENDING, DESCENDING
+from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.auth.utils import (
@@ -21,6 +21,7 @@ from app.database import (
     get_mensajeria_batches_collection,
     get_mensajeria_puntos_collection,
     get_customers_collection,
+    get_mensajero_notifications_collection,
     get_mensajeros_collection,
     get_orders_collection,
     get_registrations_collection,
@@ -159,6 +160,9 @@ async def ensure_mensajero_indexes() -> None:
     )
     await get_mensajeria_puntos_collection().create_index([("client_id", ASCENDING)], unique=True)
     await get_mensajeria_puntos_collection().create_index([("batch_id", ASCENDING), ("recorded_at", ASCENDING)])
+    await get_mensajero_notifications_collection().create_index(
+        [("mensajero_id", ASCENDING), ("created_at", DESCENDING)]
+    )
 
 
 async def _require_mensajeros_plan(seller_id: str) -> None:
@@ -703,7 +707,116 @@ async def summary_for_messenger(mensajero_id: str, *, start: datetime | None, en
         "done_amounts": done_amounts,
         "km": round(km, 2),
         "batches": batches,
+        "notices": await list_mensajero_notices(mensajero_id),
     }
+
+
+def _mensajero_notice_public(doc: dict) -> dict:
+    return {
+        "id": str(doc["_id"]),
+        "title": doc.get("title") or "",
+        "content": doc.get("content") or "",
+        "kind": doc.get("kind") or "",
+        "order_id": str(doc["order_id"]) if doc.get("order_id") else None,
+        "batch_id": str(doc["batch_id"]) if doc.get("batch_id") else None,
+        "created_at": doc.get("created_at"),
+        "read_at": doc.get("read_at"),
+    }
+
+
+async def list_mensajero_notices(mensajero_id: str, *, limit: int = 30) -> list[dict]:
+    docs = await get_mensajero_notifications_collection().find(
+        {"mensajero_id": _oid(mensajero_id, "Mensajero no encontrado.")},
+    ).sort("created_at", DESCENDING).to_list(length=max(1, min(limit, 50)))
+    return [_mensajero_notice_public(doc) for doc in docs]
+
+
+async def mark_mensajero_notice_read(mensajero_id: str, notice_id: str) -> dict:
+    now = to_utc_naive(utc_now())
+    doc = await get_mensajero_notifications_collection().find_one_and_update(
+        {
+            "_id": _oid(notice_id, "Aviso no encontrado."),
+            "mensajero_id": _oid(mensajero_id, "Mensajero no encontrado."),
+        },
+        {"$set": {"read_at": now}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="Aviso no encontrado.")
+    return _mensajero_notice_public(doc)
+
+
+async def notify_mensajero(
+    mensajero_id: str,
+    title: str,
+    content: str,
+    *,
+    kind: str,
+    order_id: str | None = None,
+    batch_id: str | None = None,
+) -> None:
+    """Aviso en el panel, por el canal en vivo y por push. No envía SMS."""
+    messenger_oid = _oid(mensajero_id, "Mensajero no encontrado.")
+    now = to_utc_naive(utc_now())
+    document = {
+        "_id": ObjectId(),
+        "mensajero_id": messenger_oid,
+        "title": title,
+        "content": content,
+        "kind": kind,
+        "order_id": order_id,
+        "batch_id": batch_id,
+        "read_at": None,
+        "created_at": now,
+    }
+    await get_mensajero_notifications_collection().insert_one(document)
+    from app.live.hub import publish_mensajero_notification
+
+    await publish_mensajero_notification(str(messenger_oid), _mensajero_notice_public(document))
+    await _push_mensajero(str(messenger_oid), title, content)
+
+
+async def couriers_assigned_before_start(order_id: ObjectId) -> list[dict]:
+    """Mensajeros con el pedido asignado cuyo batch todavía no salió."""
+    assignments = await get_mensajeria_asignaciones_collection().find(
+        {"order_id": order_id, "status": "assigned"},
+        {"mensajero_id": 1, "batch_id": 1},
+    ).to_list(length=20)
+    if not assignments:
+        return []
+    batch_ids = [item["batch_id"] for item in assignments if item.get("batch_id")]
+    if not batch_ids:
+        return []
+    waiting_batches = await get_mensajeria_batches_collection().find(
+        {"_id": {"$in": batch_ids}, "status": "assigned"},
+        {"_id": 1},
+    ).to_list(length=len(batch_ids))
+    waiting_ids = {item["_id"] for item in waiting_batches}
+    couriers = []
+    seen: set = set()
+    for assignment in assignments:
+        messenger_id = assignment.get("mensajero_id")
+        batch_id = assignment.get("batch_id")
+        if batch_id not in waiting_ids or not messenger_id or messenger_id in seen:
+            continue
+        seen.add(messenger_id)
+        couriers.append({"mensajero_id": messenger_id, "batch_id": batch_id})
+    return couriers
+
+
+async def notify_couriers_of_customer_cancel(order_id: ObjectId, couriers: list[dict]) -> None:
+    if not couriers:
+        return
+    code = str(order_id)[-6:].upper()
+    for courier in couriers:
+        await notify_mensajero(
+            str(courier["mensajero_id"]),
+            "Pedido cancelado",
+            f"El cliente canceló el pedido #{code}. Ya no está en tu ruta.",
+            kind="customer_cancel",
+            order_id=str(order_id),
+            batch_id=str(courier["batch_id"]) if courier.get("batch_id") else None,
+        )
 
 
 async def mark_notice_read(mensajero_id: str, batch_id: str) -> dict:
@@ -722,6 +835,41 @@ async def mark_notice_read(mensajero_id: str, batch_id: str) -> dict:
         )
         batch["notice_read_at"] = now
     return await _batch_public(batch)
+
+
+async def route_started_order_ids(order_ids: list) -> set:
+    """Pedidos cuya ruta ya comenzó o cuya entrega en ruta ya cerró."""
+    ids = [item for item in order_ids if item is not None]
+    if not ids:
+        return set()
+    assignments = await get_mensajeria_asignaciones_collection().find(
+        {"order_id": {"$in": ids}, "status": {"$in": ["assigned", "in_route", "closed"]}},
+        {"order_id": 1, "status": 1, "batch_id": 1},
+    ).sort("created_at", DESCENDING).to_list(length=max(len(ids) * 3, 1))
+    latest: dict = {}
+    for doc in assignments:
+        latest.setdefault(doc.get("order_id"), doc)
+    started = {
+        order_id
+        for order_id, doc in latest.items()
+        if doc.get("status") in {"in_route", "closed"}
+    }
+    batch_ids = [
+        doc["batch_id"]
+        for order_id, doc in latest.items()
+        if order_id not in started and doc.get("batch_id")
+    ]
+    if not batch_ids:
+        return started
+    batches = await get_mensajeria_batches_collection().find(
+        {"_id": {"$in": batch_ids}, "status": "in_progress"},
+        {"_id": 1},
+    ).to_list(length=len(batch_ids))
+    in_progress = {item["_id"] for item in batches}
+    for order_id, doc in latest.items():
+        if doc.get("batch_id") in in_progress:
+            started.add(order_id)
+    return started
 
 
 async def mark_started_orders_in_transit(order_ids: list) -> set:

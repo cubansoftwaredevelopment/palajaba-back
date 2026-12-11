@@ -297,6 +297,12 @@ def get_mensajero_devices_collection() -> AsyncIOMotorCollection:
     return db["mensajero_devices"]
 
 
+def get_mensajero_notifications_collection() -> AsyncIOMotorCollection:
+    if db is None:
+        raise RuntimeError("MongoDB no está conectado")
+    return db["mensajero_notifications"]
+
+
 def get_subscription_payments_collection() -> AsyncIOMotorCollection:
     if db is None:
         raise RuntimeError("MongoDB no está conectado")

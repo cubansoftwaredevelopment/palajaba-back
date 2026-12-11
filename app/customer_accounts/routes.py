@@ -185,6 +185,11 @@ async def list_customer_orders(
     )
 
 
+@router.post("/me/orders/{order_id}/cancel")
+async def cancel_my_order(order_id: str, customer_payload: dict = Depends(require_customer)):
+    return await services.cancel_customer_order(customer_payload["customer_id"], order_id)
+
+
 @router.get("/me/orders/{order_id}/agreements/{kind}.pdf")
 async def download_customer_order_agreement(
     order_id: str,

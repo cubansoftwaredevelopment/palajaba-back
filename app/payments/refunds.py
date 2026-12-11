@@ -296,6 +296,94 @@ async def refund_order_for_store(
     }
 
 
+async def refund_charged_amount_for_customer_cancel(order: dict[str, Any]) -> float:
+    """Devuelve al cliente todo lo cobrado y deja el pago reembolsado."""
+    if order.get("status") in {"completed", "cancelled"}:
+        raise HTTPException(status_code=409, detail="Este pedido ya no se puede cancelar.")
+    qvapay = order.get("qvapay") if isinstance(order.get("qvapay"), dict) else None
+    if order.get("payment_method") != "qvapay" or not qvapay or qvapay.get("payment_status") != "paid":
+        raise HTTPException(status_code=409, detail="Este pedido no tiene un pago para devolver.")
+    if qvapay.get("release_status") not in {"held", "retry"}:
+        raise HTTPException(status_code=409, detail="El pago ya no está retenido.")
+    if float(qvapay.get("pending_store_payout_usd") or 0) > 0:
+        raise HTTPException(status_code=409, detail="Hay un ajuste de pago pendiente. Lo revisa Pa' La Jaba.")
+    evidence = qvapay.get("evidence") if isinstance(qvapay.get("evidence"), dict) else {}
+    history = qvapay.get("evidence_history")
+    if evidence.get("sent_at") or evidence.get("status") in {"pending", "accepted", "rejected", "expired", "closed"} or (isinstance(history, list) and history):
+        raise HTTPException(status_code=409, detail="La evidencia ya se entregó. Este pedido ya no se puede cancelar.")
+    plan = plan_adjustment(order, None, True)
+    username = await _buyer_username(order, qvapay)
+    if not username:
+        raise HTTPException(status_code=409, detail="No encontramos tu usuario QvaPay para la devolución.")
+
+    now = to_utc_naive(utc_now())
+    claim = await get_orders_collection().update_one(
+        {
+            "_id": order["_id"],
+            "status": "pending_confirmation",
+            "qvapay.payment_status": "paid",
+            "qvapay.release_status": {"$in": ["held", "retry"]},
+        },
+        {"$set": {"qvapay.release_status": "transferring", "updated_at": now}},
+    )
+    if claim.modified_count != 1:
+        raise HTTPException(status_code=409, detail="El pago ya no está retenido.")
+
+    from app.mensajeros.service import route_started_order_ids
+
+    if order["_id"] in await route_started_order_ids([order["_id"]]):
+        await get_orders_collection().update_one(
+            {"_id": order["_id"], "qvapay.release_status": "transferring"},
+            {"$set": {"qvapay.release_status": "held", "updated_at": to_utc_naive(utc_now())}},
+        )
+        raise HTTPException(status_code=409, detail="La ruta ya comenzó. Este pedido ya no se puede cancelar.")
+
+    try:
+        transaction = await transfer_to_user(
+            amount=plan["buyer_amount_usd"],
+            username=username,
+            description=f"Devolución pedido {str(order['_id'])[-6:].upper()}",
+            idempotency_key=f"store-order-{order['_id']}-customer-cancel",
+        )
+    except Exception:
+        logger.exception("No se pudo devolver el pedido cancelado por el cliente %s", order["_id"])
+        await get_orders_collection().update_one(
+            {"_id": order["_id"], "qvapay.release_status": "transferring"},
+            {"$set": {"qvapay.release_status": "held", "updated_at": to_utc_naive(utc_now())}},
+        )
+        raise HTTPException(status_code=503, detail="No pudimos devolver el pago. El pedido sigue activo.")
+
+    finished = to_utc_naive(utc_now())
+    updates: dict[str, Any] = {
+        "status": "cancelled",
+        "cancelled_at": finished,
+        "cancelled_by": "customer",
+        "items": plan["items"],
+        "subtotals": _subtotals(plan["items"]),
+        "delivery_price": 0,
+        "qvapay.products_amount_usd": 0,
+        "qvapay.delivery_amount_usd": 0,
+        "qvapay.fee_usd": 0,
+        "qvapay.invoice_amount_usd": 0,
+        "qvapay.refund_count": int(qvapay.get("refund_count") or 0) + 1,
+        "qvapay.refund_amount_usd": plan["buyer_amount_usd"],
+        "qvapay.refund_transfer_id": transaction,
+        "qvapay.buyer_username": username,
+        "qvapay.release_status": "refunded",
+        "qvapay.payment_status": "refunded",
+        "updated_at": finished,
+    }
+    if isinstance(qvapay.get("evidence"), dict):
+        updates["qvapay.evidence.status"] = "closed"
+    saved = await get_orders_collection().update_one(
+        {"_id": order["_id"], "qvapay.release_status": "transferring"},
+        {"$set": updates, "$unset": {"qvapay.pending_store_payout_usd": ""}},
+    )
+    if saved.modified_count != 1:
+        raise HTTPException(status_code=409, detail="El pago ya no está retenido.")
+    return float(plan["buyer_amount_usd"])
+
+
 async def store_payout_username(order: dict[str, Any]) -> str:
     qvapay = order.get("qvapay") if isinstance(order.get("qvapay"), dict) else {}
     username = str(qvapay.get("payout_username") or "").strip()

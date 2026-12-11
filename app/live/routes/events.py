@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
-from app.live.hub import customer_hub, hub
-from app.live.utils import customer_id_from_access_token, seller_id_from_access_token
+from app.live.hub import customer_hub, hub, messenger_hub
+from app.live.utils import customer_id_from_access_token, mensajero_id_from_access_token, seller_id_from_access_token
 
 router = APIRouter()
 
@@ -65,3 +65,23 @@ async def customer_events(websocket: WebSocket, token: str = Query(default="")):
         pass
     finally:
         customer_hub.disconnect(customer_id, websocket)
+
+
+@router.websocket("/mensajero-events")
+async def mensajero_events(websocket: WebSocket, token: str = Query(default="")):
+    try:
+        mensajero_id = await mensajero_id_from_access_token(token)
+    except Exception:
+        await websocket.accept()
+        await websocket.close(code=4401)
+        return
+
+    await messenger_hub.connect(mensajero_id, websocket)
+    try:
+        await websocket.send_json({"type": "mensajero_data_update", "resources": ["summary"]})
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        messenger_hub.disconnect(mensajero_id, websocket)

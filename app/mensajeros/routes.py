@@ -157,6 +157,11 @@ async def delete_qvapay(mensajero: dict = Depends(require_mensajero)):
     return await service.delete_qvapay(mensajero["mensajero_id"])
 
 
+@panel_router.post("/me/notices/{notice_id}/read")
+async def read_alert(notice_id: str, mensajero: dict = Depends(require_mensajero)):
+    return await service.mark_mensajero_notice_read(mensajero["mensajero_id"], notice_id)
+
+
 @panel_router.post("/batches/{batch_id}/read")
 async def read_notice(batch_id: str, mensajero: dict = Depends(require_mensajero)):
     return await service.mark_notice_read(mensajero["mensajero_id"], batch_id)
