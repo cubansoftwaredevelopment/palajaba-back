@@ -168,7 +168,7 @@ class AuthE2ETests(unittest.TestCase):
             return await get_registrations_collection().find_one({"email": payload["email"]}, {"terms_version": 1, "terms_accepted_at": 1})
 
         stored = run_db(stored_terms)
-        self.assertEqual(stored["terms_version"], "2026-11-07")
+        self.assertEqual(stored["terms_version"], "2026-12-11")
         self.assertIsNotNone(stored["terms_accepted_at"])
 
     def test_password_reset_otp_then_login_with_new_password(self) -> None:
