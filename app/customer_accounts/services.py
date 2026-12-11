@@ -92,6 +92,30 @@ async def start_customer_registration(payload: CustomerRegisterRequest) -> Custo
             labels = {"email": "correo", "phone": "teléfono", "identity_card": "carnet de identidad"}
             raise HTTPException(status_code=409, detail=f"Ya existe una cuenta con ese {labels[field]}.")
 
+    challenges = get_customer_otp_challenges_collection()
+    existing = await challenges.find_one(
+        {"email": payload.email, "phone": payload.phone, "expires_at": {"$gt": now}},
+        sort=[("created_at", -1)],
+    )
+    if existing and not (existing.get("email_verified") and existing.get("phone_verified")):
+        await challenges.update_one(
+            {"_id": existing["_id"]},
+            {"$set": {
+                "full_name": payload.full_name,
+                "identity_card": payload.identity_card,
+                "password_hash": hash_password(payload.password),
+                **accepted,
+            }},
+        )
+        return CustomerOtpStartResponse(
+            challenge_id=str(existing["_id"]),
+            email_expires_at=existing.get("email_expires_at"),
+            phone_expires_at=existing.get("phone_expires_at"),
+            message="Ya existen códigos para este correo y este número.",
+            otp_bypassed=False,
+            codes_already_sent=True,
+        )
+
     email_result = await send_otp(email=payload.email)
     phone_result = await send_otp(phone_e164=f"+53{payload.phone}")
     document = {

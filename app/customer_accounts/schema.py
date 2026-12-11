@@ -56,6 +56,7 @@ class CustomerOtpStartResponse(BaseModel):
     phone_expires_at: str | None = None
     message: str
     otp_bypassed: bool = False
+    codes_already_sent: bool = False
 
 
 class CustomerOtpResendRequest(BaseModel):

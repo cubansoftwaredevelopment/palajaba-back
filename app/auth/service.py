@@ -166,6 +166,27 @@ async def _get_challenge(challenge_id: str) -> dict:
     return doc
 
 
+EXISTING_OTP_MESSAGE = "Ya existen códigos para este correo y este número."
+
+
+def _otp_still_open(doc: dict) -> bool:
+    if doc.get("payment_pending"):
+        return False
+    if doc.get("email_verified") and doc.get("phone_verified"):
+        return False
+    now = to_utc_naive(utc_now())
+    expires_at = doc.get("expires_at")
+    return bool(expires_at) and to_utc_naive(expires_at) > now
+
+
+async def _open_pair_challenge(collection, email: str, phone: str) -> dict | None:
+    cursor = collection.find({"email": email, "phone": phone}).sort("created_at", -1).limit(5)
+    async for doc in cursor:
+        if _otp_still_open(doc):
+            return doc
+    return None
+
+
 async def start_registration_otp(payload: RegisterRequest) -> RegisterOtpStartResponse:
     now = to_utc_naive(utc_now())
     accepted = acceptance_record(payload.accepted_terms, now)
@@ -188,6 +209,32 @@ async def start_registration_otp(payload: RegisterRequest) -> RegisterOtpStartRe
         store_name=payload.store_name,
     )
     collection = get_registration_otp_challenges_collection()
+    existing = await _open_pair_challenge(collection, payload.email, payload.phone)
+    if existing:
+        await collection.update_one(
+            {"_id": existing["_id"]},
+            {"$set": {
+                "kind": payload.kind,
+                "transfer_id": (custom_purchase or {}).get("transfer_id") or payload.transfer_id,
+                **accepted,
+                "store_name": payload.store_name,
+                "password_hash": hash_password(payload.password),
+                "billing_period": (custom_purchase or {}).get("billing_period") or payload.billing_period,
+                "plan_tier": "custom" if custom_purchase else payload.plan_tier,
+                "plan_plugins": (custom_purchase or {}).get("plan_plugins") or {},
+                "discount_code": payload.discount_code,
+                "qvapay_purchase_id": payload.qvapay_purchase_id,
+                "custom_payment_method": (custom_purchase or {}).get("payment_method"),
+            }},
+        )
+        return RegisterOtpStartResponse(
+            challenge_id=str(existing["_id"]),
+            email_expires_at=existing.get("email_expires_at"),
+            phone_expires_at=existing.get("phone_expires_at"),
+            message=EXISTING_OTP_MESSAGE,
+            otp_bypassed=False,
+            codes_already_sent=True,
+        )
     phone_result = await send_otp(phone_e164=phone_e164(payload.phone))
     email_result = await send_otp(email=payload.email)
     document = {
