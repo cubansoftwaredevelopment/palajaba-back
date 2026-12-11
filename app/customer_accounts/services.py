@@ -93,11 +93,18 @@ async def start_customer_registration(payload: CustomerRegisterRequest) -> Custo
             raise HTTPException(status_code=409, detail=f"Ya existe una cuenta con ese {labels[field]}.")
 
     challenges = get_customer_otp_challenges_collection()
+    open_filter = {
+        "expires_at": {"$gt": now},
+        "$or": [
+            {"email_verified": {"$ne": True}},
+            {"phone_verified": {"$ne": True}},
+        ],
+    }
     existing = await challenges.find_one(
-        {"email": payload.email, "phone": payload.phone, "expires_at": {"$gt": now}},
+        {**open_filter, "email": payload.email, "phone": payload.phone},
         sort=[("created_at", -1)],
     )
-    if existing and not (existing.get("email_verified") and existing.get("phone_verified")):
+    if existing:
         await challenges.update_one(
             {"_id": existing["_id"]},
             {"$set": {
@@ -116,8 +123,26 @@ async def start_customer_registration(payload: CustomerRegisterRequest) -> Custo
             codes_already_sent=True,
         )
 
-    email_result = await send_otp(email=payload.email)
-    phone_result = await send_otp(phone_e164=f"+53{payload.phone}")
+    same_phone = await challenges.find_one({**open_filter, "phone": payload.phone}, sort=[("created_at", -1)])
+    same_email = await challenges.find_one({**open_filter, "email": payload.email}, sort=[("created_at", -1)])
+    if same_phone and same_phone.get("phone_hash"):
+        phone_hash = same_phone["phone_hash"]
+        phone_expires_at = same_phone.get("phone_expires_at")
+        phone_verified = bool(same_phone.get("phone_verified"))
+    else:
+        phone_result = await send_otp(phone_e164=f"+53{payload.phone}")
+        phone_hash = phone_result.hash
+        phone_expires_at = phone_result.expires_at
+        phone_verified = False
+    if same_email and same_email.get("email_hash"):
+        email_hash = same_email["email_hash"]
+        email_expires_at = same_email.get("email_expires_at")
+        email_verified = bool(same_email.get("email_verified"))
+    else:
+        email_result = await send_otp(email=payload.email)
+        email_hash = email_result.hash
+        email_expires_at = email_result.expires_at
+        email_verified = False
     document = {
         "full_name": payload.full_name,
         "email": payload.email,
@@ -125,22 +150,35 @@ async def start_customer_registration(payload: CustomerRegisterRequest) -> Custo
         "identity_card": payload.identity_card,
         "password_hash": hash_password(payload.password),
         **accepted,
-        "email_hash": email_result.hash,
-        "phone_hash": phone_result.hash,
-        "email_verified": False,
-        "phone_verified": False,
-        "email_expires_at": email_result.expires_at,
-        "phone_expires_at": phone_result.expires_at,
+        "email_hash": email_hash,
+        "phone_hash": phone_hash,
+        "email_verified": email_verified,
+        "phone_verified": phone_verified,
+        "email_expires_at": email_expires_at,
+        "phone_expires_at": phone_expires_at,
         "created_at": now,
         "expires_at": now + timedelta(seconds=OTP_EXPIRES_IN_SECONDS),
     }
     result = await get_customer_otp_challenges_collection().insert_one(document)
+    sent_email = not (same_email and same_email.get("email_hash"))
+    sent_phone = not (same_phone and same_phone.get("phone_hash"))
+    if settings.otp_verification_bypassed:
+        message = "Modo desarrollo: verificación OTP omitida."
+    elif sent_email and sent_phone:
+        message = "Te enviamos un código al correo y otro por SMS."
+    elif sent_email:
+        message = "Te enviamos un código nuevo al correo. El código del teléfono sigue siendo el anterior."
+    elif sent_phone:
+        message = "Te enviamos un código nuevo por SMS. El código del correo sigue siendo el anterior."
+    else:
+        message = "Ya existen códigos para este correo y este número."
     return CustomerOtpStartResponse(
         challenge_id=str(result.inserted_id),
-        email_expires_at=email_result.expires_at,
-        phone_expires_at=phone_result.expires_at,
-        message="Modo desarrollo: verificación OTP omitida." if settings.otp_verification_bypassed else "Te enviamos un código al correo y otro por SMS.",
+        email_expires_at=email_expires_at,
+        phone_expires_at=phone_expires_at,
+        message=message,
         otp_bypassed=settings.otp_verification_bypassed,
+        codes_already_sent=not sent_email and not sent_phone,
     )
 
 

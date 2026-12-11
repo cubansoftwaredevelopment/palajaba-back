@@ -180,7 +180,23 @@ def _otp_still_open(doc: dict) -> bool:
 
 
 async def _open_pair_challenge(collection, email: str, phone: str) -> dict | None:
-    cursor = collection.find({"email": email, "phone": phone}).sort("created_at", -1).limit(5)
+    return await _open_channel_challenge(collection, email=email, phone=phone)
+
+
+async def _open_channel_challenge(
+    collection,
+    *,
+    email: str | None = None,
+    phone: str | None = None,
+) -> dict | None:
+    query: dict = {}
+    if email is not None:
+        query["email"] = email
+    if phone is not None:
+        query["phone"] = phone
+    if not query:
+        return None
+    cursor = collection.find(query).sort("created_at", -1).limit(5)
     async for doc in cursor:
         if _otp_still_open(doc):
             return doc
@@ -235,8 +251,26 @@ async def start_registration_otp(payload: RegisterRequest) -> RegisterOtpStartRe
             otp_bypassed=False,
             codes_already_sent=True,
         )
-    phone_result = await send_otp(phone_e164=phone_e164(payload.phone))
-    email_result = await send_otp(email=payload.email)
+    same_phone = await _open_channel_challenge(collection, phone=payload.phone)
+    same_email = await _open_channel_challenge(collection, email=payload.email)
+    if same_phone and same_phone.get("phone_hash"):
+        phone_hash = same_phone["phone_hash"]
+        phone_expires_at = same_phone.get("phone_expires_at")
+        phone_verified = bool(same_phone.get("phone_verified"))
+    else:
+        phone_result = await send_otp(phone_e164=phone_e164(payload.phone))
+        phone_hash = phone_result.hash
+        phone_expires_at = phone_result.expires_at
+        phone_verified = False
+    if same_email and same_email.get("email_hash"):
+        email_hash = same_email["email_hash"]
+        email_expires_at = same_email.get("email_expires_at")
+        email_verified = bool(same_email.get("email_verified"))
+    else:
+        email_result = await send_otp(email=payload.email)
+        email_hash = email_result.hash
+        email_expires_at = email_result.expires_at
+        email_verified = False
     document = {
         "kind": payload.kind,
         "transfer_id": payload.transfer_id,
@@ -253,22 +287,35 @@ async def start_registration_otp(payload: RegisterRequest) -> RegisterOtpStartRe
         "qvapay_purchase_id": payload.qvapay_purchase_id,
         "custom_payment_method": (custom_purchase or {}).get("payment_method"),
         "transfer_id": (custom_purchase or {}).get("transfer_id") or payload.transfer_id,
-        "email_hash": email_result.hash,
-        "phone_hash": phone_result.hash,
-        "email_verified": False,
-        "phone_verified": False,
-        "email_expires_at": email_result.expires_at,
-        "phone_expires_at": phone_result.expires_at,
+        "email_hash": email_hash,
+        "phone_hash": phone_hash,
+        "email_verified": email_verified,
+        "phone_verified": phone_verified,
+        "email_expires_at": email_expires_at,
+        "phone_expires_at": phone_expires_at,
         "created_at": now,
         "expires_at": now + timedelta(seconds=CHALLENGE_TTL_SECONDS),
     }
     result = await collection.insert_one(document)
+    sent_email = not (same_email and same_email.get("email_hash"))
+    sent_phone = not (same_phone and same_phone.get("phone_hash"))
+    if settings.otp_verification_bypassed:
+        message = "Modo desarrollo: verificación OTP omitida."
+    elif sent_email and sent_phone:
+        message = "Te enviamos un código al correo y otro por SMS."
+    elif sent_email:
+        message = "Te enviamos un código nuevo al correo. El código del teléfono sigue siendo el anterior."
+    elif sent_phone:
+        message = "Te enviamos un código nuevo por SMS. El código del correo sigue siendo el anterior."
+    else:
+        message = EXISTING_OTP_MESSAGE
     return RegisterOtpStartResponse(
         challenge_id=str(result.inserted_id),
-        email_expires_at=email_result.expires_at,
-        phone_expires_at=phone_result.expires_at,
-        message="Modo desarrollo: verificación OTP omitida." if settings.otp_verification_bypassed else "Te enviamos un código al correo y otro por SMS.",
+        email_expires_at=email_expires_at,
+        phone_expires_at=phone_expires_at,
+        message=message,
         otp_bypassed=settings.otp_verification_bypassed,
+        codes_already_sent=not sent_email and not sent_phone,
     )
 
 
