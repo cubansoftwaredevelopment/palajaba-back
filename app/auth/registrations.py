@@ -30,7 +30,7 @@ from app.utils.datetime import to_utc_naive, utc_now
 from app.utils.store_slug import store_name_to_slug
 
 PHONE_PREFIX = "+53"
-TRIAL_DAYS = 15
+TRIAL_DAYS = 7
 
 
 def normalize_transfer_id(value: str) -> str:

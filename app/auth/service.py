@@ -121,6 +121,7 @@ from app.auth.registrations import (
     assert_contact_available,
     create_registration,
     phone_e164,
+    TRIAL_DAYS,
 )
 from app.utils.datetime import to_utc_naive, utc_now
 
@@ -327,7 +328,7 @@ async def confirm_registration_otp(
             store_name=registration.store_name,
         )
         if is_trial:
-            message = "Tu prueba de 15 días ya está activa. Puedes entrar a tu tienda."
+            message = f"Tu prueba de {TRIAL_DAYS} días ya está activa. Puedes entrar a tu tienda."
         elif is_account:
             message = "Tu perfil de tienda está creado. Puedes completarlo y elegir un plan desde tu cuenta."
         else:
