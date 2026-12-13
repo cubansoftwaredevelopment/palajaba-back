@@ -506,6 +506,26 @@ async def create_catalog_category(seller_id: str, payload: CatalogCategoryCreate
     return document_to_category(doc)
 
 
+MIN_CATALOG_PRODUCTS = 5
+MIN_CATALOG_PRODUCTS_DETAIL = (
+    "No puedes tener menos de 5 productos. Si quieres modificarlos, entra a editar."
+)
+
+
+async def _active_product_count(seller_id: str) -> int:
+    return await get_catalog_products_collection().count_documents(
+        {"seller_id": seller_id, "deleted_at": None}
+    )
+
+
+def _reject_if_below_minimum_products(remaining: int) -> None:
+    if remaining < MIN_CATALOG_PRODUCTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=MIN_CATALOG_PRODUCTS_DETAIL,
+        )
+
+
 async def delete_catalog_category(seller_id: str, category_id: str) -> None:
     oid = _parse_category_id(category_id)
     categories_col = get_catalog_categories_collection()
@@ -517,6 +537,13 @@ async def delete_catalog_category(seller_id: str, category_id: str) -> None:
         )
 
     products_col = get_catalog_products_collection()
+    active_in_category = await products_col.count_documents(
+        {"seller_id": seller_id, "category_id": oid, "deleted_at": None}
+    )
+    if active_in_category:
+        total = await _active_product_count(seller_id)
+        _reject_if_below_minimum_products(total - active_in_category)
+
     product_docs = await products_col.find(
         {"seller_id": seller_id, "category_id": oid},
     ).to_list(length=None)
@@ -1353,6 +1380,8 @@ async def update_catalog_product(
 
 async def delete_catalog_product(seller_id: str, product_id: str) -> None:
     doc = await _get_product_doc(seller_id, product_id)
+    remaining = await _active_product_count(seller_id) - 1
+    _reject_if_below_minimum_products(remaining)
     products = get_catalog_products_collection()
     from app.products.utils import delete_popularity_events_for_products
 
