@@ -78,6 +78,7 @@ class MarketplaceProductPublic(BaseModel):
     discount_percent: int | None = None
     accepted_currencies: list[str] = Field(default_factory=list)
     offers_delivery: bool
+    popularity: int = 0
     stock_quantity: int | None = None
     stock_unit: str = "U"
     unit_amount: float | None = None

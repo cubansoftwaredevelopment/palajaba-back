@@ -83,6 +83,7 @@ def _product_to_public(
         discount_percent=public_discount_percent(product, seller),
         accepted_currencies=list(product.get("accepted_currencies") or []),
         offers_delivery=bool(product.get("offers_delivery")),
+        popularity=int(product.get("popularity") or 0),
         stock_quantity=public_stock(product)[0],
         stock_unit=public_stock(product)[1],
         unit_amount=public_unit_amount(product),
