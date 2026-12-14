@@ -346,6 +346,7 @@ def document_to_seller(doc: dict[str, Any]) -> SellerPublic:
             doc.get("catalog_palette"),
             doc.get("catalog_theme"),
         ),
+        exchange_rates=_public_exchange_rates(doc),
         store_banners=store_banners_from_document(doc),
         store_pages=StorePagesPublic(**store_pages_from_document(doc)),
         gestor_catalog_access=parse_gestor_catalog_access(doc.get("gestor_catalog_access")),
@@ -397,6 +398,34 @@ async def get_seller_public(seller_id: str) -> SellerPublic:
 async def get_seller_business_categories(seller_id: str) -> list[CategoryPublic]:
     await _get_seller_doc(seller_id)
     return await list_categories()
+
+
+def _public_exchange_rates(doc: dict[str, Any]) -> dict[str, Any]:
+    from app.exchange_rates.service import normalize_seller_exchange_choices
+
+    return normalize_seller_exchange_choices(doc)
+
+
+async def update_seller_exchange_rates(seller_id: str, payload) -> SellerPublic:
+    doc = await _get_seller_doc(seller_id)
+    now = to_utc_naive(utc_now())
+    collection = get_registrations_collection()
+    await collection.update_one(
+        {"_id": doc["_id"]},
+        {
+            "$set": {
+                "exchange_rate_choices": {
+                    "USD": payload.USD.model_dump(),
+                    "EUR": payload.EUR.model_dump(),
+                    "MLC": payload.MLC.model_dump(),
+                },
+                "updated_at": now,
+                "section_updated_at.perfil": now,
+            }
+        },
+    )
+    updated = await collection.find_one({"_id": doc["_id"]})
+    return document_to_seller(updated)
 
 
 async def update_seller_profile(

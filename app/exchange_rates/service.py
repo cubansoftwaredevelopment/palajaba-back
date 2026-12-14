@@ -47,6 +47,45 @@ def get_cup_per_unit() -> dict[str, float]:
     return _with_qusd(dict(_cup_per_unit_cache))
 
 
+def _currency_choice(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict) and raw.get("source") == "manual":
+        try:
+            amount = float(raw.get("amount"))
+        except (TypeError, ValueError):
+            amount = 0
+        if amount > 0:
+            return {"source": "manual", "amount": amount}
+    if isinstance(raw, (int, float)) and float(raw) > 0:
+        return {"source": "manual", "amount": float(raw)}
+    return {"source": "eltoque", "amount": None}
+
+
+def normalize_seller_exchange_choices(seller: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Cada moneda puede usar elTOQUE o una tasa manual. Por defecto, elTOQUE."""
+    stored = seller.get("exchange_rate_choices")
+    if isinstance(stored, dict):
+        return {code: _currency_choice(stored.get(code)) for code in ELTOQUE_CURRENCIES}
+
+    if seller.get("exchange_rate_source") == "manual":
+        raw = seller.get("exchange_rates") or {}
+        if isinstance(raw, dict):
+            return {code: _currency_choice(raw.get(code)) for code in ELTOQUE_CURRENCIES}
+    return {code: {"source": "eltoque", "amount": None} for code in ELTOQUE_CURRENCIES}
+
+
+def resolve_seller_cup_per_unit(seller: dict[str, Any]) -> dict[str, float]:
+    """Mezcla la tasa de elTOQUE con la manual de cada moneda que la tienda haya fijado."""
+    merged = get_cup_per_unit()
+    merged["CUP"] = 1.0
+    for code, choice in normalize_seller_exchange_choices(seller).items():
+        if choice["source"] == "manual":
+            merged[code] = float(choice["amount"])
+    usd = merged.get("USD")
+    if usd:
+        merged["QUSD"] = float(usd)
+    return merged
+
+
 def snapshot_cup_per_unit() -> dict[str, float]:
     live = get_cup_per_unit()
     snapshot: dict[str, float] = {"CUP": 1.0}

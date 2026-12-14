@@ -278,7 +278,11 @@ async def list_availability_hints(
             category = normalize_business_category_id(str(doc.get("global_category_id") or "otros"))
             category_any[category] = category_any.get(category, 0) + 1
             matches_other = not other_codes or any(code in other_codes for code in codes)
-            matches_qusd = wants_qusd and str(doc.get("seller_id") or "") in qvapay_ids
+            matches_qusd = (
+                wants_qusd
+                and str(doc.get("seller_id") or "") in qvapay_ids
+                and bool(codes & {"USD", "QUSD"})
+            )
             if not selected_codes:
                 matches_currency = True
             elif wants_qusd and not other_codes:

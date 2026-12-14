@@ -108,7 +108,17 @@ def _display_currency_clause(
         if other_clause:
             parts.append(other_clause)
     if wants_qusd:
-        parts.append({"seller_id": {"$in": qvapay_seller_ids}})
+        parts.append({
+            "$and": [
+                {"seller_id": {"$in": qvapay_seller_ids}},
+                {
+                    "$or": [
+                        {"base_currency": "USD"},
+                        {"accepted_currencies": "USD"},
+                    ]
+                },
+            ]
+        })
     if not parts:
         return None
     if len(parts) == 1:
@@ -168,8 +178,11 @@ async def _seller_acceptance_counts(
         counts.update(await _count_products_by_seller(seller_ids, _currency_acceptance_clause(others)))
     if wants_qusd:
         qvapay_ids = await _qvapay_seller_ids(seller_ids)
-        for seller_id, count in (await _count_products_by_seller(qvapay_ids)).items():
-            counts[seller_id] = count
+        for seller_id, count in (await _count_products_by_seller(
+            qvapay_ids,
+            {"$or": [{"base_currency": "USD"}, {"accepted_currencies": "USD"}]},
+        )).items():
+            counts[seller_id] = counts.get(seller_id, 0) + count
     return counts
 
 def _marketplace_product_query(

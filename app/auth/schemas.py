@@ -63,6 +63,26 @@ class PlanUpgradePublic(BaseModel):
     transfer_id: str = ""
 
 
+class SellerCurrencyRate(BaseModel):
+    source: Literal["eltoque", "manual"] = "eltoque"
+    amount: float | None = None
+
+    @model_validator(mode="after")
+    def manual_requires_amount(self):
+        if self.source == "eltoque":
+            self.amount = None
+            return self
+        if self.amount is None or self.amount <= 0 or self.amount > 1_000_000:
+            raise ValueError("Escribe una tasa manual mayor que cero.")
+        return self
+
+
+class SellerExchangeRatesUpdate(BaseModel):
+    USD: SellerCurrencyRate = Field(default_factory=SellerCurrencyRate)
+    EUR: SellerCurrencyRate = Field(default_factory=SellerCurrencyRate)
+    MLC: SellerCurrencyRate = Field(default_factory=SellerCurrencyRate)
+
+
 class SellerPublic(BaseModel):
     id: str
     store_name: str
@@ -103,6 +123,7 @@ class SellerPublic(BaseModel):
     subscription_hours_remaining: int | None = None
     catalog_theme: str = "default"
     catalog_palette: CatalogPalette | None = None
+    exchange_rates: SellerExchangeRatesUpdate = Field(default_factory=SellerExchangeRatesUpdate)
     store_banners: list[StoreBannerPublic] = Field(default_factory=list)
     store_pages: StorePagesPublic = Field(default_factory=StorePagesPublic)
     gestor_catalog_access: GestorCatalogAccess = Field(

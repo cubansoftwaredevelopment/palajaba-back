@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
 from app.auth.utils import require_active_seller, require_profile_seller, require_seller
-from app.auth.schemas import SellerPublic
+from app.auth.schemas import SellerExchangeRatesUpdate, SellerPublic
 from app.auth.profile_schemas import (
     SellerProfileUpdate,
     SellerStoreNameUpdate,
@@ -34,6 +34,14 @@ async def delete_my_seller_account(seller_payload: dict = Depends(require_seller
 @router.get("/me/business-categories", response_model=list[CategoryPublic])
 async def seller_business_categories(seller_payload: dict = Depends(require_seller)):
     return await profile_service.get_seller_business_categories(seller_payload["seller_id"])
+
+
+@router.patch("/me/catalog/exchange-rates", response_model=SellerPublic)
+async def update_my_catalog_exchange_rates(
+    payload: SellerExchangeRatesUpdate,
+    seller_payload: dict = Depends(require_active_seller),
+):
+    return await profile_service.update_seller_exchange_rates(seller_payload["seller_id"], payload)
 
 
 @router.patch("/me/profile", response_model=SellerPublic)

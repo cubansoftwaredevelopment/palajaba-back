@@ -83,6 +83,12 @@ def _service_fee_for_seller(seller: dict[str, Any]) -> float:
         return 0.0
     return _service_fee_percent
 
+def _seller_cup_per_unit(seller: dict[str, Any]) -> dict[str, float]:
+    from app.exchange_rates.service import resolve_seller_cup_per_unit
+
+    return resolve_seller_cup_per_unit(seller)
+
+
 def _store_to_public(seller: dict[str, Any]) -> MarketplaceStorePublic:
     from app.payments.qvapay import qvapay_escrow_configured
     from app.subscriptions.plugins import seller_has_plugin
@@ -97,6 +103,7 @@ def _store_to_public(seller: dict[str, Any]) -> MarketplaceStorePublic:
         whatsapp_orders_enabled=seller_has_plugin(seller, "whatsapp_orders"),
         profile_photo_url=seller.get("profile_photo_url"),
         business_area=_parse_business_area(seller.get("business_area")),
+        cup_per_unit=_seller_cup_per_unit(seller),
         store_pages=store_page_flags(seller),
     )
 
