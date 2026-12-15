@@ -151,6 +151,11 @@ async def ensure_app_release_indexes() -> None:
         [("device_id", 1), ("platform", 1), ("version", 1)],
         name="device_platform_version",
     )
+    from app.database import get_app_download_attempts_collection
+
+    attempts = get_app_download_attempts_collection()
+    await attempts.create_index("user_key", unique=True)
+    await attempts.create_index("expires_at", expireAfterSeconds=0)
 
 
 async def _get_release_or_404(release_id: str) -> dict[str, Any]:

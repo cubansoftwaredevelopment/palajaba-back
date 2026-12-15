@@ -1,8 +1,9 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 
 from app.app_releases import service as app_releases_service
+from app.app_releases.rate_limit import app_download_actor_key, enforce_app_download_rate_limit
 from app.app_releases.schemas import (
     AppDownloadRecordResult,
     AppInstalledSyncRequest,
@@ -96,7 +97,8 @@ async def get_app_release_prompt_status(
 
 
 @marketplace_router.get("/app-releases/{release_id}/file")
-async def download_app_release_file(release_id: str):
+async def download_app_release_file(release_id: str, request: Request):
+    await enforce_app_download_rate_limit(app_download_actor_key(request))
     return await app_releases_service.stream_release_file(release_id)
 
 

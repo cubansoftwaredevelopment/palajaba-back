@@ -21,14 +21,16 @@ from app.statistics_admin.schemas.orders import (
     AdminTopBusinessItem,
     OrdersGranularity,
 )
-from app.statistics_admin.utils import build_cumulative_candles, ranges_between
+from app.statistics_admin.utils import (
+    build_cumulative_candles,
+    comparison_window_for_range,
+    period_label_for_range,
+    ranges_between,
+)
 from app.exchange_rates.service import get_cup_per_unit
 from app.utils.currency_conversion import convert_amount
 from app.statistics_admin.schemas.traffic import TrafficDataPoint
-from app.seller_statistics.stats import (
-    build_period_comparison,
-    resolve_comparison_window,
-)
+from app.seller_statistics.stats import build_period_comparison
 from app.utils.datetime import to_utc_naive, utc_now
 from app.utils.month_bounds import (
     compare_month,
@@ -260,18 +262,27 @@ async def _count_completed_between(start: datetime, end: datetime) -> int:
     )
 
 
-def _period_window_for_granularity(
+async def _bounded_window(
+    *,
     granularity: OrdersGranularity,
+    year: int | None,
+    month: int | None,
+    start: datetime | None,
+    end: datetime | None,
 ) -> tuple[datetime, datetime, str, int | None, int | None]:
-    window = resolve_comparison_window(granularity)
-    year = window.current_start.year
-    month = window.current_start.month
+    _ranges, range_start, range_end, chart_year, chart_month, _period = await _chart_window(
+        granularity=granularity,
+        year=year,
+        month=month,
+        start=start,
+        end=end,
+    )
     return (
-        window.current_start,
-        window.current_end,
-        window.period_label,
-        year,
-        month,
+        range_start,
+        range_end,
+        period_label_for_range(range_start, range_end, chart_year, chart_month),
+        chart_year,
+        chart_month,
     )
 
 
@@ -367,10 +378,8 @@ async def get_orders_chart(
     points = _points_from_candles(build_cumulative_candles(events, ranges))
     total_orders = sum(point.count for point in points)
 
-    window = resolve_comparison_window(granularity)
-    current_total = float(
-        await _count_completed_between(window.current_start, window.current_end)
-    )
+    window = comparison_window_for_range(range_start, range_end)
+    current_total = float(total_orders)
     previous_total = float(
         await _count_completed_between(window.previous_start, window.previous_end)
     )
@@ -492,15 +501,18 @@ async def get_sales_chart(
 async def get_top_businesses(
     *,
     granularity: OrdersGranularity,
+    year: int | None = None,
+    month: int | None = None,
     start: datetime | None = None,
     end: datetime | None = None,
 ) -> AdminTopBusinesses:
-    if start is not None and end is not None:
-        period_label = "Rango seleccionado"
-        year = None
-        month = None
-    else:
-        start, end, period_label, year, month = _period_window_for_granularity(granularity)
+    start, end, period_label, year, month = await _bounded_window(
+        granularity=granularity,
+        year=year,
+        month=month,
+        start=start,
+        end=end,
+    )
 
     pipeline = [
         {
@@ -570,15 +582,18 @@ async def get_top_businesses(
 async def get_orders_by_location(
     *,
     granularity: OrdersGranularity,
+    year: int | None = None,
+    month: int | None = None,
     start: datetime | None = None,
     end: datetime | None = None,
 ) -> AdminOrdersByLocation:
-    if start is not None and end is not None:
-        period_label = "Rango seleccionado"
-        year = None
-        month = None
-    else:
-        start, end, period_label, year, month = _period_window_for_granularity(granularity)
+    start, end, period_label, year, month = await _bounded_window(
+        granularity=granularity,
+        year=year,
+        month=month,
+        start=start,
+        end=end,
+    )
 
     pipeline = [
         {
@@ -730,15 +745,18 @@ def _delivery_pin(delivery: object) -> tuple[float, float] | None:
 async def get_delivery_map(
     *,
     granularity: OrdersGranularity,
+    year: int | None = None,
+    month: int | None = None,
     start: datetime | None = None,
     end: datetime | None = None,
 ) -> AdminDeliveryMap:
-    if start is not None and end is not None:
-        period_label = "Rango seleccionado"
-        year = None
-        month = None
-    else:
-        start, end, period_label, year, month = _period_window_for_granularity(granularity)
+    start, end, period_label, year, month = await _bounded_window(
+        granularity=granularity,
+        year=year,
+        month=month,
+        start=start,
+        end=end,
+    )
 
     orders = await get_orders_collection().find(
         {

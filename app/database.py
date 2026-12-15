@@ -389,6 +389,12 @@ def get_app_download_records_collection() -> AsyncIOMotorCollection:
     return db["app_download_records"]
 
 
+def get_app_download_attempts_collection() -> AsyncIOMotorCollection:
+    if db is None:
+        raise RuntimeError("MongoDB no está conectado")
+    return db["app_download_attempts"]
+
+
 def get_platform_expenses_collection() -> AsyncIOMotorCollection:
     if db is None:
         raise RuntimeError("MongoDB no está conectado")

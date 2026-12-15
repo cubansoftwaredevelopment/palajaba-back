@@ -28,10 +28,7 @@ from app.utils.cuba_time import (
     cuba_weekday,
     cuba_weekday_label,
 )
-from app.seller_statistics.stats import (
-    build_period_comparison,
-    resolve_comparison_window,
-)
+from app.seller_statistics.stats import build_period_comparison
 from app.statistics_admin.utils import SPANISH_MONTHS, SPANISH_MONTHS_FULL
 from app.utils.datetime import to_utc_naive, utc_now
 from app.utils.month_bounds import (
@@ -373,9 +370,13 @@ async def get_traffic_chart(
     ]
     total_visits = sum(point.count for point in points)
 
-    window = resolve_comparison_window(granularity)
-    current_total = float(await _count_visits_between(window.current_start, window.current_end))
-    previous_total = float(await _count_visits_between(window.previous_start, window.previous_end))
+    from app.statistics_admin.utils import comparison_window_for_range
+
+    window = comparison_window_for_range(range_start, range_end)
+    current_total = float(total_visits)
+    previous_total = float(
+        await _count_visits_between(window.previous_start, window.previous_end)
+    )
 
     earliest = await get_marketplace_visits_collection().find_one(
         {},
@@ -552,6 +553,30 @@ async def get_traffic_patterns(
     )
 
 
+async def count_visits_between(start: datetime, end: datetime) -> int:
+    return await _count_visits_between(start, end)
+
+
 async def count_visits_in_month(year: int, month: int) -> int:
     start, end = month_bounds(year, month)
-    return await _count_visits_between(start, end)
+    return await count_visits_between(start, end)
+
+
+async def resolve_traffic_window(
+    *,
+    granularity: TrafficGranularity,
+    year: int | None,
+    month: int | None,
+    start: datetime | None,
+    end: datetime | None,
+) -> tuple[datetime, datetime, int | None, int | None]:
+    if start is not None and end is not None:
+        return start, end, year, month
+    period = await _traffic_period()
+    _ranges, range_start, range_end, chart_year, chart_month = _resolve_chart_ranges(
+        period,
+        granularity,
+        year,
+        month,
+    )
+    return range_start, range_end, chart_year, chart_month

@@ -8,8 +8,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from bson import ObjectId
 from fastapi import HTTPException
 
-from app.app_releases import service
+from app.app_releases import rate_limit, service
+from app.auth.utils import create_customer_token
 from app.live.push import app_update_notification_payload
+from starlette.requests import Request
 
 
 class AppUpdatePushPayloadTests(unittest.TestCase):
@@ -336,6 +338,58 @@ class AppReleaseRulesTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(seller.recorded)
         self.assertFalse(seller.counted)
         releases.update_one.assert_awaited_once()
+
+
+class _AttemptStore:
+    def __init__(self) -> None:
+        self.docs: dict[str, dict] = {}
+
+    async def find_one(self, query, projection=None):
+        return self.docs.get(query["user_key"])
+
+    async def update_one(self, query, update, upsert=False):
+        self.docs[query["user_key"]] = update["$set"]
+
+
+def _request(headers: dict[str, str]) -> Request:
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/",
+        "raw_path": b"/",
+        "query_string": b"",
+        "headers": [(key.lower().encode(), value.encode()) for key, value in headers.items()],
+        "client": ("203.0.113.8", 1234),
+        "server": ("test", 80),
+    }
+    return Request(scope)
+
+
+class AppDownloadRateLimitTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_user_can_download_three_times_per_minute(self):
+        store = _AttemptStore()
+        with patch(
+            "app.app_releases.rate_limit.get_app_download_attempts_collection",
+            return_value=store,
+        ):
+            for _ in range(3):
+                await rate_limit.enforce_app_download_rate_limit("customer:1")
+            with self.assertRaises(HTTPException) as ctx:
+                await rate_limit.enforce_app_download_rate_limit("customer:1")
+            await rate_limit.enforce_app_download_rate_limit("customer:2")
+
+        self.assertEqual(ctx.exception.status_code, 429)
+        self.assertIn("3 veces por minuto", ctx.exception.detail)
+
+    def test_the_limit_follows_the_account_or_the_address(self):
+        token = create_customer_token(customer_id="abc", full_name="Ana")
+        signed_in = _request({"authorization": f"Bearer {token}"})
+        guest = _request({})
+
+        self.assertEqual(rate_limit.app_download_actor_key(signed_in), "customer:abc")
+        self.assertEqual(rate_limit.app_download_actor_key(guest), "ip:203.0.113.8")
 
 
 if __name__ == "__main__":

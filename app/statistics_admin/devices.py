@@ -172,19 +172,30 @@ async def get_device_stats(
     days = get_app_device_days_collection()
 
     tracked = {"platform": {"$in": list(TRACKED_PLATFORMS)}}
-    registered = await devices.count_documents(tracked)
-    active_now = await devices.count_documents({**tracked, "last_seen": {"$gte": active_since}})
-    signed_in_now = await devices.count_documents(
-        {
-            **tracked,
-            "last_seen": {"$gte": active_since},
-            "session_kind": {"$in": list(ACCOUNT_KINDS)},
-        }
-    )
-
     ranges = ranges_between(start, end, granularity)
     start_day = _day_key(start)
     end_day = _day_key(end)
+    registered_ids = await days.distinct(
+        "device_id",
+        {
+            "day": {"$gte": start_day, "$lt": end_day},
+            "platform": {"$in": list(TRACKED_PLATFORMS)},
+        },
+    )
+    registered = len({str(device_id) for device_id in registered_ids if device_id})
+    live = start <= now < end
+    if live:
+        active_now = await devices.count_documents({**tracked, "last_seen": {"$gte": active_since}})
+        signed_in_now = await devices.count_documents(
+            {
+                **tracked,
+                "last_seen": {"$gte": active_since},
+                "session_kind": {"$in": list(ACCOUNT_KINDS)},
+            }
+        )
+    else:
+        active_now = 0
+        signed_in_now = 0
     map_day = _day_key(end - timedelta(seconds=1)) if end > start else start_day
     day_docs = await days.find(
         {"day": {"$gte": start_day, "$lt": end_day}},
@@ -237,7 +248,6 @@ async def get_device_stats(
         for item in build_level_candles(values, ranges)
     ]
 
-    live = start <= now < end
     active_ids: set[str] = set()
     if live:
         active_docs = await devices.find(

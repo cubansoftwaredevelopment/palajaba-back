@@ -15,7 +15,6 @@ from app.database import (
     get_registrations_collection,
 )
 from app.exchange_rates.service import get_cup_per_unit
-from app.seller_statistics.stats import resolve_comparison_window
 from app.statistics_admin.schemas.orders import (
     AdminTopPopularProduct,
     AdminTopPopularProducts,
@@ -29,20 +28,21 @@ TOP_PRODUCTS_LIMIT = 20
 _DELETED_PRODUCT = "Producto eliminado"
 
 
-def _ranking_window(
+async def _ranking_window(
     granularity: OrdersGranularity,
+    year: int | None,
+    month: int | None,
     start: datetime | None,
     end: datetime | None,
 ) -> tuple[datetime, datetime, str, int | None, int | None]:
-    if start is not None and end is not None:
-        return start, end, "Rango seleccionado", None, None
-    window = resolve_comparison_window(granularity)
-    return (
-        window.current_start,
-        window.current_end,
-        window.period_label,
-        window.current_start.year,
-        window.current_start.month,
+    from app.statistics_admin.orders import _bounded_window
+
+    return await _bounded_window(
+        granularity=granularity,
+        year=year,
+        month=month,
+        start=start,
+        end=end,
     )
 
 
@@ -99,10 +99,14 @@ async def _stores_by_seller(seller_ids: list[str]) -> dict[str, str]:
 async def get_top_sold_products(
     *,
     granularity: OrdersGranularity,
+    year: int | None = None,
+    month: int | None = None,
     start: datetime | None = None,
     end: datetime | None = None,
 ) -> AdminTopSoldProducts:
-    range_start, range_end, period_label, year, month = _ranking_window(granularity, start, end)
+    range_start, range_end, period_label, year, month = await _ranking_window(
+        granularity, year, month, start, end
+    )
     rows = await get_orders_collection().aggregate(
         [
             {
@@ -196,10 +200,14 @@ async def get_top_sold_products(
 async def get_top_popular_products(
     *,
     granularity: OrdersGranularity,
+    year: int | None = None,
+    month: int | None = None,
     start: datetime | None = None,
     end: datetime | None = None,
 ) -> AdminTopPopularProducts:
-    range_start, range_end, period_label, year, month = _ranking_window(granularity, start, end)
+    range_start, range_end, period_label, year, month = await _ranking_window(
+        granularity, year, month, start, end
+    )
     rows = await get_product_popularity_events_collection().aggregate(
         [
             {"$match": {"created_at": {"$gte": range_start, "$lt": range_end}}},

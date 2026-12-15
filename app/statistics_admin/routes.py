@@ -58,19 +58,54 @@ def _chart_bounds(granularity: str, year: int | None, month: int | None, start: 
 
 @router.get("/stats/summary", response_model=AdminStatsSummary)
 async def stats_summary(
+    granularity: Granularity | None = Query(default=None),
     year: int | None = Query(default=None, ge=2020, le=2100),
     month: int | None = Query(default=None, ge=1, le=12),
+    start: date | None = Query(default=None),
+    end: date | None = Query(default=None),
     _: dict = Depends(require_admin),
 ):
-    now = datetime.now(UTC)
-    target_year = year if year is not None else now.year
-    target_month = month if month is not None else now.month
-    return await stats_service.get_stats_summary(target_year, target_month)
+    window = _resolved_window(start, end)
+    bounds = await stats_service.resolve_admin_window(
+        granularity=granularity,
+        year=year,
+        month=month,
+        start=None if window is None else window[0],
+        end=None if window is None else window[1],
+    )
+    if bounds is None:
+        now = datetime.now(UTC)
+        bounds = await stats_service.resolve_admin_window(
+            granularity=None,
+            year=now.year,
+            month=now.month,
+            start=None,
+            end=None,
+        )
+    assert bounds is not None
+    return await stats_service.get_stats_summary(bounds[0], bounds[1])
 
 
 @router.get("/stats/businesses-by-province", response_model=AdminBusinessesByProvince)
-async def businesses_by_province(_: dict = Depends(require_admin)):
-    return await stats_service.get_businesses_by_province()
+async def businesses_by_province(
+    granularity: Granularity | None = Query(default=None),
+    year: int | None = Query(default=None, ge=2020, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
+    start: date | None = Query(default=None),
+    end: date | None = Query(default=None),
+    _: dict = Depends(require_admin),
+):
+    window = _resolved_window(start, end)
+    bounds = await stats_service.resolve_admin_window(
+        granularity=granularity,
+        year=year,
+        month=month,
+        start=None if window is None else window[0],
+        end=None if window is None else window[1],
+    )
+    if bounds is None:
+        return await stats_service.get_businesses_by_province()
+    return await stats_service.get_businesses_by_province(bounds[0], bounds[1])
 
 
 @router.get("/stats/revenue", response_model=AdminRevenueChart)
@@ -113,41 +148,51 @@ async def stats_traffic(
 
 @router.get("/stats/traffic/locations", response_model=AdminTrafficByLocation)
 async def stats_traffic_locations(
+    granularity: TrafficGranularity = Query(default="daily"),
     year: int | None = Query(default=None, ge=2020, le=2100),
     month: int | None = Query(default=None, ge=1, le=12),
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
     _: dict = Depends(require_admin),
 ):
-    window = _resolved_window(start, end)
-    now = datetime.now(UTC)
-    target_year = year if year is not None else now.year
-    target_month = month if month is not None else now.month
+    chart_year, chart_month, range_start, range_end = _chart_bounds(granularity, year, month, start, end)
+    range_start, range_end, chart_year, chart_month = await traffic_service.resolve_traffic_window(
+        granularity=granularity,
+        year=chart_year,
+        month=chart_month,
+        start=range_start,
+        end=range_end,
+    )
     return await traffic_service.get_traffic_by_location(
-        year=target_year,
-        month=target_month,
-        start=None if window is None else window[0],
-        end=None if window is None else window[1],
+        year=chart_year if chart_year is not None else range_start.year,
+        month=chart_month if chart_month is not None else range_start.month,
+        start=range_start,
+        end=range_end,
     )
 
 
 @router.get("/stats/traffic/patterns", response_model=AdminTrafficPatterns)
 async def stats_traffic_patterns(
+    granularity: TrafficGranularity = Query(default="daily"),
     year: int | None = Query(default=None, ge=2020, le=2100),
     month: int | None = Query(default=None, ge=1, le=12),
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
     _: dict = Depends(require_admin),
 ):
-    window = _resolved_window(start, end)
-    now = datetime.now(UTC)
-    target_year = year if year is not None else now.year
-    target_month = month if month is not None else now.month
+    chart_year, chart_month, range_start, range_end = _chart_bounds(granularity, year, month, start, end)
+    range_start, range_end, chart_year, chart_month = await traffic_service.resolve_traffic_window(
+        granularity=granularity,
+        year=chart_year,
+        month=chart_month,
+        start=range_start,
+        end=range_end,
+    )
     return await traffic_service.get_traffic_patterns(
-        year=target_year,
-        month=target_month,
-        start=None if window is None else window[0],
-        end=None if window is None else window[1],
+        year=chart_year if chart_year is not None else range_start.year,
+        month=chart_month if chart_month is not None else range_start.month,
+        start=range_start,
+        end=range_end,
     )
 
 
@@ -212,75 +257,95 @@ async def stats_devices(
 @router.get("/stats/orders/top-businesses", response_model=AdminTopBusinesses)
 async def stats_orders_top_businesses(
     granularity: OrdersGranularity = Query(default="monthly"),
+    year: int | None = Query(default=None, ge=2020, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
     _: dict = Depends(require_admin),
 ):
-    window = _resolved_window(start, end)
+    chart_year, chart_month, range_start, range_end = _chart_bounds(granularity, year, month, start, end)
     return await order_stats_service.get_top_businesses(
         granularity=granularity,
-        start=None if window is None else window[0],
-        end=None if window is None else window[1],
+        year=chart_year,
+        month=chart_month,
+        start=range_start,
+        end=range_end,
     )
 
 
 @router.get("/stats/products/sold", response_model=AdminTopSoldProducts)
 async def stats_top_sold_products(
     granularity: OrdersGranularity = Query(default="monthly"),
+    year: int | None = Query(default=None, ge=2020, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
     _: dict = Depends(require_admin),
 ):
-    window = _resolved_window(start, end)
+    chart_year, chart_month, range_start, range_end = _chart_bounds(granularity, year, month, start, end)
     return await product_stats_service.get_top_sold_products(
         granularity=granularity,
-        start=None if window is None else window[0],
-        end=None if window is None else window[1],
+        year=chart_year,
+        month=chart_month,
+        start=range_start,
+        end=range_end,
     )
 
 
 @router.get("/stats/products/popular", response_model=AdminTopPopularProducts)
 async def stats_top_popular_products(
     granularity: OrdersGranularity = Query(default="monthly"),
+    year: int | None = Query(default=None, ge=2020, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
     _: dict = Depends(require_admin),
 ):
-    window = _resolved_window(start, end)
+    chart_year, chart_month, range_start, range_end = _chart_bounds(granularity, year, month, start, end)
     return await product_stats_service.get_top_popular_products(
         granularity=granularity,
-        start=None if window is None else window[0],
-        end=None if window is None else window[1],
+        year=chart_year,
+        month=chart_month,
+        start=range_start,
+        end=range_end,
     )
 
 
 @router.get("/stats/orders/delivery-map", response_model=AdminDeliveryMap)
 async def stats_orders_delivery_map(
     granularity: OrdersGranularity = Query(default="monthly"),
+    year: int | None = Query(default=None, ge=2020, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
     _: dict = Depends(require_admin),
 ):
-    window = _resolved_window(start, end)
+    chart_year, chart_month, range_start, range_end = _chart_bounds(granularity, year, month, start, end)
     return await order_stats_service.get_delivery_map(
         granularity=granularity,
-        start=None if window is None else window[0],
-        end=None if window is None else window[1],
+        year=chart_year,
+        month=chart_month,
+        start=range_start,
+        end=range_end,
     )
 
 
 @router.get("/stats/orders/locations", response_model=AdminOrdersByLocation)
 async def stats_orders_locations(
     granularity: OrdersGranularity = Query(default="monthly"),
+    year: int | None = Query(default=None, ge=2020, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
     _: dict = Depends(require_admin),
 ):
-    window = _resolved_window(start, end)
+    chart_year, chart_month, range_start, range_end = _chart_bounds(granularity, year, month, start, end)
     return await order_stats_service.get_orders_by_location(
         granularity=granularity,
-        start=None if window is None else window[0],
-        end=None if window is None else window[1],
+        year=chart_year,
+        month=chart_month,
+        start=range_start,
+        end=range_end,
     )
 
 

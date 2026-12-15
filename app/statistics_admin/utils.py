@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 
 from fastapi import HTTPException, status
 
+from app.seller_statistics.stats import ComparisonWindow
 from app.utils.datetime import to_utc_naive, utc_now
 
 SPANISH_MONTHS = (
@@ -38,6 +39,41 @@ SPANISH_MONTHS_FULL = (
     "noviembre",
     "diciembre",
 )
+
+
+def period_label_for_range(
+    start: datetime,
+    end: datetime,
+    year: int | None = None,
+    month: int | None = None,
+) -> str:
+    if year is not None and month is not None:
+        return _month_label(year, month)
+    last = end - timedelta(seconds=1)
+    if (start.year, start.month, start.day) == (last.year, last.month, last.day):
+        return _day_label(start.day, start.month)
+    return (
+        f"{_day_label(start.day, start.month)} – "
+        f"{_day_label(last.day, last.month)} {last.year}"
+    )
+
+
+def comparison_window_for_range(start: datetime, end: datetime) -> ComparisonWindow:
+    """Periodo elegido contra el tramo anterior de la misma duración."""
+    length = end - start
+    if length.total_seconds() <= 0:
+        length = timedelta(days=1)
+    previous_end = start
+    previous_start = start - length
+    return ComparisonWindow(
+        current_start=start,
+        current_end=end,
+        previous_start=previous_start,
+        previous_end=previous_end,
+        period_label=period_label_for_range(start, end),
+        previous_period_label=period_label_for_range(previous_start, previous_end),
+        comparison_label="vs periodo anterior",
+    )
 
 
 def to_epoch_ms(value: datetime) -> int:

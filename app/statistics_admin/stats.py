@@ -17,11 +17,9 @@ from app.statistics_admin.schemas.stats import (
 )
 from app.seller_statistics.schemas import RevenueDataPoint
 from app.constants import PROVINCE_NAMES
-from app.statistics_admin.traffic import count_visits_in_month
 from app.seller_statistics.stats import (
     Granularity,
     build_period_comparison,
-    resolve_comparison_window,
 )
 from app.utils.datetime import to_utc_naive, utc_now
 from app.utils.month_bounds import (
@@ -31,6 +29,47 @@ from app.utils.month_bounds import (
     month_bounds,
     months_between_inclusive,
 )
+
+def _alive_at(moment: datetime) -> list[dict[str, Any]]:
+    """Existía en ese instante: ya creado y todavía no borrado."""
+    return [
+        {"$or": [{"deleted_at": None}, {"deleted_at": {"$gte": moment}}]},
+        {
+            "$or": [
+                {"created_at": {"$lt": moment}},
+                {"created_at": {"$exists": False}},
+                {"created_at": None},
+            ]
+        },
+    ]
+
+
+def _products_at(moment: datetime) -> dict[str, Any]:
+    """Productos con nombre que seguían en la plataforma al cierre del periodo."""
+    return {"name": {"$regex": r"\S"}, "$and": _alive_at(moment)}
+
+
+def _stores_at(
+    start: datetime,
+    end: datetime,
+    *,
+    subscription: bool,
+) -> dict[str, Any]:
+    clauses = _alive_at(end)
+    if subscription:
+        clauses.append(
+            {
+                "$or": [
+                    {"subscription_starts_at": {"$lt": end}},
+                    {"subscription_starts_at": None},
+                    {"subscription_starts_at": {"$exists": False}},
+                ]
+            }
+        )
+    query: dict[str, Any] = {"status": "approved", "$and": clauses}
+    if subscription:
+        query["subscription_ends_at"] = {"$gt": start}
+    return query
 
 SPANISH_MONTHS = (
     "ene",
@@ -282,10 +321,31 @@ async def _sum_payments_between(start: datetime, end: datetime) -> tuple[float, 
     return float(rows[0].get("total") or 0), int(rows[0].get("count") or 0)
 
 
-async def get_stats_summary(year: int, month: int) -> AdminStatsSummary:
-    collection = get_subscription_payments_collection()
-    start, end = month_bounds(year, month)
+async def resolve_admin_window(
+    *,
+    granularity: str | None,
+    year: int | None,
+    month: int | None,
+    start: datetime | None,
+    end: datetime | None,
+) -> tuple[datetime, datetime] | None:
+    """Ventana pedida por el selector. None si no llegó ninguna fecha."""
+    if start is not None and end is not None:
+        return start, end
+    if year is not None and month is not None:
+        return month_bounds(year, month)
+    if granularity is None:
+        return None
     now = to_utc_naive(utc_now())
+    if granularity == "monthly":
+        _month_start, month_end = month_bounds(now.year, now.month)
+        return datetime(2020, 1, 1), month_end
+    return month_bounds(now.year, now.month)
+
+
+async def get_stats_summary(start: datetime, end: datetime) -> AdminStatsSummary:
+    collection = get_subscription_payments_collection()
+    year, month = start.year, start.month
 
     payments_pipeline = [
         {
@@ -323,34 +383,42 @@ async def get_stats_summary(year: int, month: int) -> AdminStatsSummary:
             platform_moved[currency] = platform_moved.get(currency, 0.0) + amount
 
     registrations = get_registrations_collection()
-    active_stores = await registrations.count_documents(
-        {
-            "status": "approved",
-            "deleted_at": None,
-            "subscription_ends_at": {"$gt": now},
-        }
-    )
+    active_store_filter = _stores_at(start, end, subscription=True)
+    active_stores = await registrations.count_documents(active_store_filter)
     pending_registrations = await registrations.count_documents(
-        {"status": "pending", "deleted_at": None}
+        {
+            "status": "pending",
+            "deleted_at": None,
+            "created_at": {"$gte": start, "$lt": end},
+        }
     )
 
     products = get_catalog_products_collection()
-    products_existing = await products.count_documents({})
+    products_in_period = _products_at(end)
+    products_existing = await products.count_documents(products_in_period)
     active_sellers = await registrations.find(
-        {"status": "approved", "deleted_at": None, "subscription_ends_at": {"$gt": now}},
+        active_store_filter,
         {"_id": 1},
     ).to_list(length=None)
     active_seller_ids = [str(seller["_id"]) for seller in active_sellers]
     products_visible = await products.count_documents({
+        **products_in_period,
         "seller_id": {"$in": active_seller_ids},
         "is_available": True,
         "view_only": {"$ne": True},
     }) if active_seller_ids else 0
-    orders_total = await get_orders_collection().count_documents({})
-    marketplace_visits = await count_visits_in_month(year, month)
+    orders_total = await get_orders_collection().count_documents(
+        {"created_at": {"$gte": start, "$lt": end}}
+    )
+    from app.statistics_admin.traffic import count_visits_between
+
+    marketplace_visits = await count_visits_between(start, end)
 
     pending_orders = await get_orders_collection().find(
-        {"status": "pending_confirmation"},
+        {
+            "status": "pending_confirmation",
+            "created_at": {"$gte": start, "$lt": end},
+        },
         projection={"items.currency": 1, "items.line_total": 1},
     ).to_list(length=None)
     unconfirmed_amounts: dict[str, float] = {}
@@ -365,7 +433,20 @@ async def get_stats_summary(year: int, month: int) -> AdminStatsSummary:
                 unconfirmed_amounts[currency] = unconfirmed_amounts.get(currency, 0.0) + amount
 
     cancelled_orders = await get_orders_collection().find(
-        {"status": "cancelled"},
+        {
+            "status": "cancelled",
+            "$or": [
+                {"cancelled_at": {"$gte": start, "$lt": end}},
+                {
+                    "cancelled_at": None,
+                    "updated_at": {"$gte": start, "$lt": end},
+                },
+                {
+                    "cancelled_at": {"$exists": False},
+                    "updated_at": {"$gte": start, "$lt": end},
+                },
+            ],
+        },
         projection={"items.currency": 1, "items.line_total": 1},
     ).to_list(length=None)
     cancelled_amounts: dict[str, float] = {}
@@ -471,8 +552,10 @@ async def get_revenue_chart(
             )
         )
 
-    window = resolve_comparison_window(granularity)
-    current_total, _ = await _sum_payments_between(window.current_start, window.current_end)
+    from app.statistics_admin.utils import comparison_window_for_range
+
+    window = comparison_window_for_range(range_start, range_end)
+    current_total = total_cup
     previous_total, _ = await _sum_payments_between(window.previous_start, window.previous_end)
 
     first_payment_at = None
@@ -508,11 +591,18 @@ async def get_revenue_chart(
     )
 
 
-async def get_businesses_by_province() -> AdminBusinessesByProvince:
+async def get_businesses_by_province(
+    start: datetime | None = None,
+    end: datetime | None = None,
+) -> AdminBusinessesByProvince:
     collection = get_registrations_collection()
+    if start is not None and end is not None:
+        base_match: dict[str, Any] = _stores_at(start, end, subscription=False)
+    else:
+        base_match = {"status": "approved", "deleted_at": None}
 
     pipeline = [
-        {"$match": {"status": "approved", "deleted_at": None, "business_area.province_id": {"$exists": True, "$ne": ""}}},
+        {"$match": {**base_match, "business_area.province_id": {"$exists": True, "$ne": ""}}},
         {
             "$group": {
                 "_id": "$business_area.province_id",
@@ -540,8 +630,7 @@ async def get_businesses_by_province() -> AdminBusinessesByProvince:
 
     without_location = await collection.count_documents(
         {
-            "status": "approved",
-            "deleted_at": None,
+            **base_match,
             "$or": [
                 {"business_area": {"$exists": False}},
                 {"business_area.province_id": {"$exists": False}},
