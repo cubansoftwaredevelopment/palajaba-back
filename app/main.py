@@ -8,6 +8,12 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.database import close_mongo_connection, connect_to_mongo
+from app.observability.telemetry import (
+    request_telemetry_middleware,
+    setup_telemetry,
+    shutdown_telemetry,
+)
+from app.observability.utils import exclude_health_request
 from app.idempotency import idempotency_middleware
 from app.live.routes import router as live_router
 from app.notifications.routes import router as notifications_router
@@ -44,6 +50,7 @@ from app.notifications.service import (
 )
 
 UPLOADS_ROOT = Path(__file__).resolve().parent.parent / "uploads"
+_telemetry = setup_telemetry(settings.otel_exporter_otlp_endpoint)
 
 
 @asynccontextmanager
@@ -53,25 +60,37 @@ async def lifespan(app: FastAPI):
     start_subscription_reminder_task()
     start_evidence_clock_task()
     start_expiry_task()
-    yield
-    await stop_subscription_reminder_task()
-    await stop_evidence_clock_task()
-    await stop_expiry_task()
-    await stop_exchange_rates_refresh_task()
-    await close_mongo_connection()
+    try:
+        yield
+    finally:
+        try:
+            await stop_subscription_reminder_task()
+            await stop_evidence_clock_task()
+            await stop_expiry_task()
+            await stop_exchange_rates_refresh_task()
+            await close_mongo_connection()
+        finally:
+            shutdown_telemetry()
 
 
 app = FastAPI(
     title="Pa' La Jaba API",
     lifespan=lifespan,
-    # The deployment's OpenTelemetry LoggerProvider is incompatible with FastAPI's
-    # native log adapter; disabling native logs prevents request-time 500s.
-    telemetry={"logs": False},
+    # FastAPI's native log adapter returns 500 when the LoggerProvider is not the SDK's.
+    # Request logs are emitted by app.observability instead.
+    telemetry={
+        "logs": False,
+        "auto_configure": False,
+        "tracer_provider": _telemetry.tracer_provider,
+        "meter_provider": _telemetry.meter_provider,
+        "exclude": exclude_health_request,
+    },
     max_body_size=40 * 1024 * 1024,
     form_limits={"max_files": 12, "max_fields": 40},
 )
 
 app.middleware("http")(idempotency_middleware)
+app.middleware("http")(request_telemetry_middleware)
 
 app.add_middleware(
     CORSMiddleware,
@@ -79,6 +98,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Trace-Id"],
 )
 
 app.include_router(account_router)

@@ -14,3 +14,10 @@ reportlab==4.5.1
 Pillow==13.0.0
 cloudinary==1.44.1
 httpx==0.28.1
+opentelemetry-sdk==1.45.2
+opentelemetry-exporter-otlp-proto-grpc==1.45.2
+grpcio==1.86.1
+opentelemetry-instrumentation-httpx==0.66b2
+opentelemetry-instrumentation-pymongo==0.66b2
+opentelemetry-instrumentation-system-metrics==0.66b2
+opentelemetry-instrumentation-logging==0.66b2

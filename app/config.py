@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     qvapay_app_id: str = ""
     qvapay_app_secret: str = ""
     qvapay_user_bearer_token: str = ""
+    otel_exporter_otlp_endpoint: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

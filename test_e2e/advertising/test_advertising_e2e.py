@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from app.advertising.service import invoice_amounts
 from app.config import settings
-from app.notifications.otp_manager import can_send_sms, send_otp
+from app.notifications.otp_manager import can_send_sms, send_otp, verify_otp
 from app.notifications.otp_manager.nox_provider import OtpSendResult
 from test_e2e.advertising.utils.fixtures import (
     SECRET,
@@ -32,21 +32,55 @@ class OtpManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(can_send_sms("+12125551234"))
         self.assertFalse(can_send_sms(""))
 
-    async def test_send_otp_email_uses_nox_and_skips_sms_outside_cuba(self) -> None:
+    async def test_send_otp_email_uses_smtp_and_skips_sms_outside_cuba(self) -> None:
         with (
             patch.object(settings, "app_env", "production"),
             patch(
                 "app.notifications.otp_manager.otp_manager.nox_provider.send_otp",
                 new_callable=AsyncMock,
-            ) as mocked,
+            ) as nox_send,
+            patch(
+                "app.notifications.otp_manager.otp_manager.send_email_otp",
+                new_callable=AsyncMock,
+            ) as smtp_send,
         ):
-            mocked.return_value = OtpSendResult(hash="email-hash")
+            smtp_send.return_value = OtpSendResult(hash="pljemail.1.abc")
             result = await send_otp(email="tienda@test.com", phone_e164="+12125551234")
-            self.assertEqual(result.hash, "email-hash")
-            mocked.assert_awaited_once()
-            kwargs = mocked.await_args.kwargs
-            self.assertEqual(kwargs["email"], "tienda@test.com")
-            self.assertIsNone(kwargs["phone_e164"])
+            self.assertEqual(result.hash, "pljemail.1.abc")
+            smtp_send.assert_awaited_once_with("tienda@test.com")
+            nox_send.assert_not_awaited()
+
+    async def test_email_otp_verifies_locally_without_nox(self) -> None:
+        delivered: dict[str, str] = {}
+
+        def capture_delivery(recipient: str, subject: str, text: str, html_body: str) -> None:
+            delivered["text"] = text
+            delivered["html"] = html_body
+            delivered["subject"] = subject
+            delivered["recipient"] = recipient
+
+        with (
+            patch.object(settings, "app_env", "production"),
+            patch.object(settings, "otp_smtp_host", "smtp.example.com"),
+            patch.object(settings, "otp_smtp_from", "support@palajaba.com"),
+            patch("app.notifications.otp_manager.email_otp.secrets.randbelow", return_value=123456),
+            patch("app.notifications.otp_manager.email_otp._deliver", capture_delivery),
+            patch(
+                "app.notifications.otp_manager.otp_manager.nox_provider.verify_otp",
+                new_callable=AsyncMock,
+            ) as nox_verify,
+        ):
+            result = await send_otp(email="tienda@test.com")
+            code = delivered["text"].split(" es ", 1)[1].split(".", 1)[0]
+            self.assertIn("cid:palajaba-logo@palajaba.com", delivered["html"])
+            self.assertIn(code, delivered["html"])
+            self.assertIn("Pa' La Jaba", delivered["subject"])
+            await verify_otp(otp_hash=result.hash, code=code)
+            nox_verify.assert_not_awaited()
+            with self.assertRaises(Exception) as caught:
+                await verify_otp(otp_hash=result.hash, code="000000")
+            self.assertEqual(caught.exception.status_code, 400)
+            nox_verify.assert_not_awaited()
 
     async def test_send_otp_phone_only_rejects_non_cuba(self) -> None:
         with (

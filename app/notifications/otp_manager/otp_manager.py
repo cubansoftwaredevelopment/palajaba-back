@@ -5,6 +5,7 @@ from fastapi import HTTPException, status
 
 from app.config import settings
 from app.notifications.otp_manager import nox_provider
+from app.notifications.otp_manager.email_otp import is_email_otp_hash, send_email_otp, verify_email_otp
 from app.notifications.otp_manager.nox_provider import OtpSendResult
 from app.notifications.otp_manager.sms_cooldown import (
     OTP_SMS_FAILED_CODE,
@@ -33,11 +34,16 @@ async def send_otp(*, email: str | None = None, phone_e164: str | None = None) -
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Solo enviamos SMS a números de Cuba (+53).",
         )
-    return await nox_provider.send_otp(email=email_value, phone_e164=sms_phone)
+    if email_value:
+        return await send_email_otp(email_value)
+    return await nox_provider.send_otp(phone_e164=sms_phone)
 
 
 async def verify_otp(*, otp_hash: str, code: str) -> None:
     if settings.otp_verification_bypassed:
+        return
+    if is_email_otp_hash(otp_hash):
+        verify_email_otp(otp_hash=otp_hash, code=code)
         return
     await nox_provider.verify_otp(otp_hash=otp_hash, code=code)
 
