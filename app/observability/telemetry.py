@@ -9,6 +9,9 @@ from opentelemetry import metrics, trace
 from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter as OTLPHttpLogExporter
+from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter as OTLPHttpMetricExporter
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter as OTLPHttpSpanExporter
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.logging import LoggingInstrumentor
 from opentelemetry.instrumentation.logging.handler import LoggingHandler
@@ -23,7 +26,6 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 from app.observability.utils import (
-    SERVICE_NAME,
     CompactJsonFormatter,
     account_type_from_header,
     account_type_var,
@@ -32,6 +34,8 @@ from app.observability.utils import (
     collapse_pairs,
     exclude_health_request,
     incoming_parameters,
+    otel_resource,
+    otlp_protocol_is_http,
     reachable_export_endpoint,
     redact,
     rss_bytes,
@@ -61,28 +65,56 @@ telemetry_state: TelemetryState | None = None
 _configured = False
 
 
-def setup_telemetry(endpoint: str) -> TelemetryState:
+def _http_signal_endpoint(base: str, signal: str) -> str:
+    trimmed = base.rstrip("/")
+    suffix = f"/v1/{signal}"
+    if trimmed.endswith(suffix):
+        return trimmed
+    return f"{trimmed}{suffix}"
+
+
+def setup_telemetry(
+    endpoint: str,
+    headers: dict[str, str] | None = None,
+    *,
+    service_name: str = "",
+    resource_attributes: str = "",
+    protocol: str = "",
+) -> TelemetryState:
     global telemetry_state, _configured
     if _configured and telemetry_state is not None:
         return telemetry_state
 
-    resource = Resource.create({"service.name": SERVICE_NAME})
+    resource = Resource.create(otel_resource(service_name, resource_attributes))
     configured_endpoint = endpoint.strip()
     otlp_endpoint = reachable_export_endpoint(endpoint)
+    use_http = otlp_protocol_is_http(protocol)
     tracer_provider = TracerProvider(resource=resource)
     metric_readers = []
     logger_provider = None
+    export_headers = headers or None
     if otlp_endpoint is not None:
-        tracer_provider.add_span_processor(
-            BatchSpanProcessor(OTLPSpanExporter(endpoint=otlp_endpoint))
-        )
-        metric_readers.append(
-            PeriodicExportingMetricReader(OTLPMetricExporter(endpoint=otlp_endpoint))
-        )
+        if use_http:
+            span_exporter = OTLPHttpSpanExporter(
+                endpoint=_http_signal_endpoint(otlp_endpoint, "traces"),
+                headers=export_headers,
+            )
+            metric_exporter = OTLPHttpMetricExporter(
+                endpoint=_http_signal_endpoint(otlp_endpoint, "metrics"),
+                headers=export_headers,
+            )
+            log_exporter = OTLPHttpLogExporter(
+                endpoint=_http_signal_endpoint(otlp_endpoint, "logs"),
+                headers=export_headers,
+            )
+        else:
+            span_exporter = OTLPSpanExporter(endpoint=otlp_endpoint, headers=export_headers)
+            metric_exporter = OTLPMetricExporter(endpoint=otlp_endpoint, headers=export_headers)
+            log_exporter = OTLPLogExporter(endpoint=otlp_endpoint, headers=export_headers)
+        tracer_provider.add_span_processor(BatchSpanProcessor(span_exporter))
+        metric_readers.append(PeriodicExportingMetricReader(metric_exporter))
         logger_provider = LoggerProvider(resource=resource)
-        logger_provider.add_log_record_processor(
-            BatchLogRecordProcessor(OTLPLogExporter(endpoint=otlp_endpoint))
-        )
+        logger_provider.add_log_record_processor(BatchLogRecordProcessor(log_exporter))
 
     meter_provider = MeterProvider(resource=resource, metric_readers=metric_readers)
     trace.set_tracer_provider(tracer_provider)
@@ -90,10 +122,20 @@ def setup_telemetry(endpoint: str) -> TelemetryState:
 
     _configure_json_logging(logger_provider)
     if otlp_endpoint is not None:
-        _request_logger.info(
-            "OpenTelemetry exporta a %s. Panel en http://127.0.0.1:18888",
-            otlp_endpoint,
-        )
+        transport = "HTTP" if use_http else "gRPC"
+        if export_headers and "authorization" in export_headers:
+            _request_logger.info(
+                "OpenTelemetry exporta a %s por %s con autenticación de Grafana Cloud",
+                otlp_endpoint,
+                transport,
+            )
+        elif use_http:
+            _request_logger.info("OpenTelemetry exporta a %s por HTTP", otlp_endpoint)
+        else:
+            _request_logger.info(
+                "OpenTelemetry exporta a %s. Panel en http://127.0.0.1:18888",
+                otlp_endpoint,
+            )
     elif configured_endpoint:
         _request_logger.warning(
             "OpenTelemetry no exporta a %s porque no hay un collector escuchando",

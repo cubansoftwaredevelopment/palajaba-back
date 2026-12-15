@@ -13,7 +13,7 @@ from app.observability.telemetry import (
     setup_telemetry,
     shutdown_telemetry,
 )
-from app.observability.utils import exclude_health_request
+from app.observability.utils import exclude_health_request, otlp_auth_headers
 from app.idempotency import idempotency_middleware
 from app.live.routes import router as live_router
 from app.notifications.routes import router as notifications_router
@@ -50,7 +50,13 @@ from app.notifications.service import (
 )
 
 UPLOADS_ROOT = Path(__file__).resolve().parent.parent / "uploads"
-_telemetry = setup_telemetry(settings.otel_exporter_otlp_endpoint)
+_telemetry = setup_telemetry(
+    settings.otel_exporter_otlp_endpoint,
+    otlp_auth_headers(settings.otel_exporter_otlp_headers),
+    service_name=settings.otel_service_name,
+    resource_attributes=settings.otel_resource_attributes,
+    protocol=settings.otel_exporter_otlp_protocol,
+)
 
 
 @asynccontextmanager

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import parse_qs, urlsplit, urlunsplit
+from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
 
 import jwt
 import psutil
@@ -17,6 +17,7 @@ from opentelemetry import trace
 from app.config import settings
 
 SERVICE_NAME = "palajaba-api"
+active_service_name = SERVICE_NAME
 _MAX_CAPTURE_BYTES = 8 * 1024
 _SENSITIVE_PARTS = frozenset(
     {
@@ -89,14 +90,49 @@ def reachable_export_endpoint(value: str) -> str | None:
     host = (parsed.hostname or "").lower()
     port = parsed.port or (443 if parsed.scheme == "https" else 4317)
     connect_host = "127.0.0.1" if host in {"localhost", "::1"} else host
+    timeout = 0.4 if host in {"localhost", "127.0.0.1", "::1"} else 3.0
     try:
-        with socket.create_connection((connect_host, port), timeout=0.4):
+        with socket.create_connection((connect_host, port), timeout=timeout):
             pass
     except OSError:
         return None
     if connect_host == host and parsed.port:
         return endpoint
     return urlunsplit((parsed.scheme, f"{connect_host}:{port}", parsed.path, "", ""))
+
+
+def otlp_auth_headers(raw_headers: str) -> dict[str, str]:
+    """Cabeceras OTLP. Grafana Cloud manda Authorization=Basic%20… en OTEL_EXPORTER_OTLP_HEADERS."""
+    headers: dict[str, str] = {}
+    for part in raw_headers.split(","):
+        piece = part.strip()
+        if not piece or "=" not in piece:
+            continue
+        key, value = piece.split("=", 1)
+        headers[key.strip().lower()] = unquote(value.strip())
+    return headers
+
+
+def otlp_protocol_is_http(protocol: str) -> bool:
+    return protocol.strip().lower() in {"http/protobuf", "http/json", "http"}
+
+
+def otel_resource(service_name: str, raw_attributes: str) -> dict[str, str]:
+    """Recurso OTEL. OTEL_SERVICE_NAME pisa service.name de los atributos."""
+    global active_service_name
+    attributes: dict[str, str] = {}
+    for part in raw_attributes.split(","):
+        piece = part.strip()
+        if "=" not in piece:
+            continue
+        key, value = piece.split("=", 1)
+        key = unquote(key.strip())
+        if key:
+            attributes[key] = unquote(value.strip())
+    name = service_name.strip() or attributes.get("service.name") or SERVICE_NAME
+    attributes["service.name"] = name
+    active_service_name = name
+    return attributes
 
 
 def account_type_from_header(authorization: str | None) -> str:
@@ -178,7 +214,7 @@ class CompactJsonFormatter(logging.Formatter):
             "timestamp": datetime.now(UTC).isoformat(),
             "level": record.levelname,
             "message": record.getMessage(),
-            "Application": SERVICE_NAME,
+            "Application": active_service_name,
         }
         span = trace.get_current_span()
         context = span.get_span_context()
