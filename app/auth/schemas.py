@@ -80,7 +80,6 @@ class SellerCurrencyRate(BaseModel):
 class SellerExchangeRatesUpdate(BaseModel):
     USD: SellerCurrencyRate = Field(default_factory=SellerCurrencyRate)
     EUR: SellerCurrencyRate = Field(default_factory=SellerCurrencyRate)
-    MLC: SellerCurrencyRate = Field(default_factory=SellerCurrencyRate)
 
 
 class SellerPublic(BaseModel):

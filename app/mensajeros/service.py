@@ -534,7 +534,7 @@ async def assign_batch(seller_id: str, payload) -> dict:
             fee_usd = round(delivery_usd * (float(item.fee_amount) / float(price)), 2) if float(price) else 0
             if fee_usd > delivery_usd:
                 fee_usd = delivery_usd
-        elif item.fee_currency not in ("CUP", "USD", "EUR", "MLC", "QUSD"):
+        elif item.fee_currency not in ("CUP", "USD", "EUR", "QUSD"):
             raise HTTPException(status_code=422, detail="Moneda no válida.")
         prepared.append((order, item, fee_usd))
     batch = {

@@ -5,4 +5,4 @@ OPEN_ORDER_STATUSES = ("pending_confirmation", "in_transit")
 InvoiceType = Literal["store", "transporter"]
 OrderOrigin = Literal["platform", "manual"]
 OrderPaymentMethod = Literal["contact", "qvapay"]
-PAYMENT_CURRENCIES = ("CUP", "USD", "EUR", "MLC", "QUSD")
+PAYMENT_CURRENCIES = ("CUP", "USD", "EUR", "QUSD")

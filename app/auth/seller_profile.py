@@ -417,7 +417,6 @@ async def update_seller_exchange_rates(seller_id: str, payload) -> SellerPublic:
                 "exchange_rate_choices": {
                     "USD": payload.USD.model_dump(),
                     "EUR": payload.EUR.model_dump(),
-                    "MLC": payload.MLC.model_dump(),
                 },
                 "updated_at": now,
                 "section_updated_at.perfil": now,

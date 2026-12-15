@@ -15,12 +15,11 @@ from app.utils.datetime import to_utc_naive, utc_now
 logger = logging.getLogger(__name__)
 
 CACHE_DOCUMENT_ID = "eltoque_trmi"
-ELTOQUE_CURRENCIES = ("USD", "EUR", "MLC")
-SUPPORTED_CURRENCIES = ("CUP", "USD", "EUR", "MLC", "QUSD")
+ELTOQUE_CURRENCIES = ("USD", "EUR")
+SUPPORTED_CURRENCIES = ("CUP", "USD", "EUR", "QUSD")
 ELTOQUE_CURRENCY_MAP = {
     "USD": "USD",
     "ECU": "EUR",
-    "MLC": "MLC",
 }
 
 _cup_per_unit_cache: dict[str, float] = {"CUP": 1.0}
@@ -245,10 +244,9 @@ async def refresh_exchange_rates(*, force: bool = False) -> ExchangeRatesPublic:
                 rates_available=True,
             )
             logger.info(
-                "Tasas elTOQUE actualizadas (USD=%s, EUR=%s, MLC=%s)",
+                "Tasas elTOQUE actualizadas (USD=%s, EUR=%s)",
                 cup_per_unit["USD"],
                 cup_per_unit["EUR"],
-                cup_per_unit["MLC"],
             )
         except Exception as exc:
             logger.warning("No se pudieron refrescar tasas de elTOQUE: %s", exc)

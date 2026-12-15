@@ -11,7 +11,7 @@ from app.catalogs.media_storage import ALLOWED_IMAGE_TYPES, LOCAL_UPLOADS_ROOT
 
 _USERNAME_PATTERN = re.compile(r"^[a-z0-9]+(?:[_-][a-z0-9]+)*$")
 VEHICLE_TYPES = ("bicicleta", "moto", "triciclo", "auto", "camioneta", "camion")
-PAY_CURRENCIES = ("CUP", "USD", "EUR", "MLC", "QUSD")
+PAY_CURRENCIES = ("CUP", "USD", "EUR", "QUSD")
 ACTIVE_ASSIGNMENT = ("assigned", "in_route")
 
 

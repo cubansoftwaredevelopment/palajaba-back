@@ -172,7 +172,10 @@ def _parse_accepted_currencies(raw: str, base_currency: str) -> list[str]:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Las monedas aceptadas deben ser códigos válidos.",
             )
-        code = _validate_currency(item, "Una moneda aceptada")
+        normalized = item.strip().upper()
+        if normalized == "MLC":
+            continue
+        code = _validate_currency(normalized, "Una moneda aceptada")
         if code == base_currency:
             continue
         if code not in accepted:
