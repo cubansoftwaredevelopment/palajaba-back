@@ -16,7 +16,7 @@ from app.utils.datetime import to_utc_naive, utc_now
 APP_DOWNLOADS_PER_MINUTE = 3
 APP_DOWNLOAD_WINDOW = timedelta(minutes=1)
 APP_DOWNLOAD_LIMIT_MESSAGE = (
-    "Puedes descargar la app 3 veces por minuto. Espera un momento para intentarlo de nuevo."
+    "Demasiados intentos, vuelve a intentarlo en 1 minuto"
 )
 
 

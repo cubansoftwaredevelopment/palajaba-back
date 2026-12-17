@@ -402,6 +402,13 @@ async def get_prompt_status(
     )
 
 
+def _attachment_disposition(filename: str) -> str:
+    """Nombre ASCII para el navegador y UTF-8 para el original."""
+    cleaned = re.sub(r'[\r\n"]', "", filename).strip() or "app.bin"
+    ascii_name = cleaned.encode("ascii", "ignore").decode().strip() or "app.bin"
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(cleaned)}"
+
+
 async def _iter_gridfs_chunks(grid_out: Any) -> AsyncIterator[bytes]:
     while True:
         chunk = await grid_out.read(GRIDFS_CHUNK_BYTES)
@@ -414,7 +421,7 @@ async def stream_release_file(release_id: str) -> StreamingResponse:
     doc = await _get_release_or_404(release_id)
     filename = str(doc.get("original_filename") or "app.bin")
     media_type = str(doc.get("content_type") or "application/octet-stream")
-    disposition = f"attachment; filename*=UTF-8''{quote(filename)}"
+    disposition = _attachment_disposition(filename)
 
     grid_id = _gridfs_id(doc.get("gridfs_id"))
     if grid_id is None:

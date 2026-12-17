@@ -381,7 +381,7 @@ class AppDownloadRateLimitTests(unittest.IsolatedAsyncioTestCase):
             await rate_limit.enforce_app_download_rate_limit("customer:2")
 
         self.assertEqual(ctx.exception.status_code, 429)
-        self.assertIn("3 veces por minuto", ctx.exception.detail)
+        self.assertIn("en 1 minuto", ctx.exception.detail)
 
     def test_the_limit_follows_the_account_or_the_address(self):
         token = create_customer_token(customer_id="abc", full_name="Ana")
