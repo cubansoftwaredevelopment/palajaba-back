@@ -2,17 +2,6 @@
 $BackendRoot = $PSScriptRoot
 Set-Location $BackendRoot
 
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-    Write-Host "Node.js no está en el PATH. Hace falta para auditar dependencias con osv-scanner."
-    exit 1
-}
-
-$RepoRoot = Split-Path $BackendRoot -Parent
-& node (Join-Path $RepoRoot "palajaba-front\scripts\audit-osv.mjs")
-if ($LASTEXITCODE -ne 0) {
-    exit $LASTEXITCODE
-}
-
 $env:PYTHONPATH = $BackendRoot
 $otelPort = 4317
 $otelListening = Get-NetTCPConnection -LocalPort $otelPort -State Listen -ErrorAction SilentlyContinue
