@@ -196,6 +196,8 @@ class OrderItemPublic(BaseModel):
     unit_price: float
     currency: str
     line_total: float
+    image_url: str | None = None
+    image_urls: list[str] = Field(default_factory=list)
 
 
 class OrderSubtotalPublic(BaseModel):

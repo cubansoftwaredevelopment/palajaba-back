@@ -428,7 +428,7 @@ async def assignment_map(order_ids: list[ObjectId]) -> dict[str, dict]:
     if not order_ids:
         return {}
     docs = await get_mensajeria_asignaciones_collection().find(
-        {"order_id": {"$in": order_ids}, "status": {"$in": [*OPEN_ASSIGNMENT, "cancelled"]}}
+        {"order_id": {"$in": order_ids}, "status": {"$in": list(OPEN_ASSIGNMENT)}}
     ).sort("created_at", DESCENDING).to_list(length=500)
     messenger_ids = list({doc.get("mensajero_id") for doc in docs if doc.get("mensajero_id")})
     messenger_docs = await get_mensajeros_collection().find(
@@ -571,11 +571,22 @@ async def assign_batch(seller_id: str, payload) -> dict:
             "created_at": now,
             "updated_at": now,
         })
-    await _push_mensajero(
-        str(messenger["_id"]),
-        "Nueva mensajería",
-        f"La tienda te asignó {len(prepared)} pedido{'s' if len(prepared) != 1 else ''}.",
-    )
+    if prepared:
+        codes = [str(order["_id"])[-6:].upper() for order, _item, _fee in prepared]
+        listed = ", ".join(f"#{code}" for code in codes)
+        content = (
+            f"La tienda te asignó el pedido {listed}."
+            if len(codes) == 1
+            else f"La tienda te asignó {len(codes)} pedidos: {listed}."
+        )
+        await notify_mensajero(
+            str(messenger["_id"]),
+            "Nueva mensajería",
+            content,
+            kind="assignment",
+            order_id=str(prepared[0][0]["_id"]) if len(prepared) == 1 else None,
+            batch_id=str(batch["_id"]),
+        )
     return await _batch_public(batch)
 
 
@@ -606,7 +617,14 @@ async def cancel_assignment(seller_id: str, order_id: str) -> dict:
             {"$set": {"status": "cancelled", "updated_at": now}},
         )
     code = str(order_oid)[-6:].upper()
-    await _push_mensajero(str(assignment["mensajero_id"]), "Asignación cancelada", f"La tienda retiró el pedido #{code}.")
+    await notify_mensajero(
+        str(assignment["mensajero_id"]),
+        "Asignación cancelada",
+        f"La tienda retiró el pedido #{code}.",
+        kind="assignment_cancelled",
+        order_id=str(order_oid),
+        batch_id=str(batch["_id"]),
+    )
     return {"cancelled": True, "order_id": order_id}
 
 
@@ -776,6 +794,23 @@ async def notify_mensajero(
     await _push_mensajero(str(messenger_oid), title, content)
 
 
+async def couriers_on_open_assignment(order_id: ObjectId) -> list[dict]:
+    """Mensajeros que aún tienen el pedido, aunque la ruta ya haya salido."""
+    assignments = await get_mensajeria_asignaciones_collection().find(
+        {"order_id": order_id, "status": {"$in": list(ACTIVE_ASSIGNMENT)}},
+        {"mensajero_id": 1, "batch_id": 1},
+    ).to_list(length=20)
+    couriers = []
+    seen: set = set()
+    for assignment in assignments:
+        messenger_id = assignment.get("mensajero_id")
+        if not messenger_id or messenger_id in seen:
+            continue
+        seen.add(messenger_id)
+        couriers.append({"mensajero_id": messenger_id, "batch_id": assignment.get("batch_id")})
+    return couriers
+
+
 async def couriers_assigned_before_start(order_id: ObjectId) -> list[dict]:
     """Mensajeros con el pedido asignado cuyo batch todavía no salió."""
     assignments = await get_mensajeria_asignaciones_collection().find(
@@ -814,6 +849,21 @@ async def notify_couriers_of_customer_cancel(order_id: ObjectId, couriers: list[
             "Pedido cancelado",
             f"El cliente canceló el pedido #{code}. Ya no está en tu ruta.",
             kind="customer_cancel",
+            order_id=str(order_id),
+            batch_id=str(courier["batch_id"]) if courier.get("batch_id") else None,
+        )
+
+
+async def notify_couriers_of_store_cancel(order_id: ObjectId, couriers: list[dict]) -> None:
+    if not couriers:
+        return
+    code = str(order_id)[-6:].upper()
+    for courier in couriers:
+        await notify_mensajero(
+            str(courier["mensajero_id"]),
+            "Pedido cancelado",
+            f"La tienda canceló el pedido #{code}. Ya no está en tu ruta.",
+            kind="store_cancel",
             order_id=str(order_id),
             batch_id=str(courier["batch_id"]) if courier.get("batch_id") else None,
         )

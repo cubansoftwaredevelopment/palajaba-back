@@ -16,7 +16,7 @@ from app.database import (
     get_orders_collection,
     get_registrations_collection,
 )
-from app.live.hub import publish_customer_notification, publish_seller_notification
+from app.live.hub import publish_customer_notification, publish_seller_data_update, publish_seller_notification
 from app.notifications.otp_manager import send_custom_sms, send_sms_campaign
 from app.auth.registrations import phone_e164
 from app.notifications.schemas import (
@@ -1279,6 +1279,7 @@ async def mark_notification_read(
             )
         return (await _public_notifications([existing]))[0]
 
+    await publish_seller_data_update(str(seller_object_id), "notifications")
     return (await _public_notifications([result]))[0]
 
 
@@ -1299,4 +1300,6 @@ async def mark_system_notifications_read(
         _system_notifications_filter(seller_object_id),
         {"$set": {"read_at": now}},
     )
+    if result.modified_count:
+        await publish_seller_data_update(str(seller_object_id), "notifications")
     return SellerNotificationBulkReadResult(marked_count=result.modified_count)

@@ -66,6 +66,7 @@ class SellerDataUpdateWebSocketE2ETests(unittest.TestCase):
                             "type": "seller_data_update",
                             "resources": ["orders", "mensajeros"],
                             "pending_order_count": 4,
+                            "unread_count": 2,
                         },
                     ],
                 )

@@ -58,16 +58,22 @@ async def publish_app_release_update(release: dict) -> None:
 async def publish_seller_data_update(seller_id: str, *resources: str) -> None:
     """Notifica a todas las sesiones abiertas del vendedor que refresquen sus datos."""
     try:
-        from app.database import get_orders_collection
+        from bson import ObjectId
 
+        from app.database import get_notifications_collection, get_orders_collection
         from app.orders.constants import OPEN_ORDER_STATUSES
+
         pending_count = await get_orders_collection().count_documents(
             {"seller_id": str(seller_id), "status": {"$in": list(OPEN_ORDER_STATUSES)}}
+        )
+        unread_count = await get_notifications_collection().count_documents(
+            {"seller_id": ObjectId(str(seller_id)), "read_at": None}
         )
         await hub.send(str(seller_id), {
             "type": "seller_data_update",
             "resources": list(resources),
             "pending_order_count": pending_count,
+            "unread_count": unread_count,
         })
     except Exception:
         return

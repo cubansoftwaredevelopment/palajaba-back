@@ -47,6 +47,62 @@ def _calc_subtotals(items: list[dict[str, Any]]) -> list[OrderSubtotalPublic]:
     ]
 
 
+def _image_urls_from_product(product: dict[str, Any] | None) -> list[str]:
+    if not product:
+        return []
+    from app.products.service import product_images_from_document
+
+    urls = []
+    for image in product_images_from_document(product):
+        url = str(image.get("image_url") or "").strip()
+        if url and url not in urls:
+            urls.append(url)
+    return urls
+
+
+async def _attach_item_photos(docs: list[dict[str, Any]]) -> None:
+    product_ids: list[ObjectId] = []
+    seen: set[str] = set()
+    for doc in docs:
+        for item in doc.get("items") or []:
+            product_id = str(item.get("product_id") or "")
+            if not product_id or product_id in seen:
+                continue
+            try:
+                product_ids.append(ObjectId(product_id))
+            except (InvalidId, TypeError):
+                continue
+            seen.add(product_id)
+    products_by_id: dict[str, dict[str, Any]] = {}
+    if product_ids:
+        products = await get_catalog_products_collection().find(
+            {"_id": {"$in": product_ids}},
+            {"image_url": 1, "images": 1, "image_public_id": 1},
+        ).to_list(length=len(product_ids))
+        products_by_id = {str(product["_id"]): product for product in products}
+    for doc in docs:
+        for item in doc.get("items") or []:
+            urls = _image_urls_from_product(products_by_id.get(str(item.get("product_id") or "")))
+            item["image_urls"] = urls
+            item["image_url"] = urls[0] if urls else None
+
+
+def _public_items(items: list[dict[str, Any]]) -> list[OrderItemPublic]:
+    public = []
+    for item in _normalize_items(items):
+        source = next((raw for raw in items if str(raw.get("product_id")) == item["product_id"]), {})
+        urls = [str(url) for url in (source.get("image_urls") or []) if url]
+        image_url = str(source.get("image_url") or "").strip()
+        if image_url and image_url not in urls:
+            urls.insert(0, image_url)
+        public.append(OrderItemPublic(
+            **item,
+            image_url=urls[0] if urls else None,
+            image_urls=urls,
+        ))
+    return public
+
+
 def _normalize_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     normalized = []
     for item in items:
@@ -66,7 +122,6 @@ def _normalize_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _doc_to_public(doc: dict[str, Any]) -> OrderPublic:
-    items = _normalize_items(doc.get("items") or [])
     delivery = doc.get("delivery")
     buyer_zone = doc.get("buyer_zone")
 
@@ -75,7 +130,7 @@ def _doc_to_public(doc: dict[str, Any]) -> OrderPublic:
         store_id=doc["seller_id"],
         store_name=doc["store_name"],
         status=doc["status"],
-        items=[OrderItemPublic(**item) for item in items],
+        items=_public_items(doc.get("items") or []),
         subtotals=[OrderSubtotalPublic(**entry) for entry in doc.get("subtotals") or []],
         delivery_requested=bool(doc.get("delivery_requested")),
         delivery=DeliveryInfo(**delivery) if delivery else None,
@@ -450,6 +505,7 @@ async def create_order(payload: CreateOrderRequest, *, customer_id: str) -> Orde
     from app.live.hub import publish_seller_data_update
     await publish_seller_data_update(str(seller["_id"]), "orders", "products")
 
+    await _attach_item_photos([doc])
     return _doc_to_public(doc)
 
 
@@ -512,6 +568,7 @@ async def create_seller_manual_order(
     doc["_id"] = result.inserted_id
     from app.live.hub import publish_seller_data_update
     await publish_seller_data_update(seller_id, "orders", "products")
+    await _attach_item_photos([doc])
     return _doc_to_public(doc)
 
 
@@ -543,6 +600,7 @@ async def list_seller_orders(seller_id: str, *, offset: int = 0, limit: int = 25
     from app.orders.constants import OPEN_ORDER_STATUSES
     pending_count = await collection.count_documents({**base_query, "status": {"$in": list(OPEN_ORDER_STATUSES)}})
     completed_count = await collection.count_documents({**base_query, "status": "completed"})
+    await _attach_item_photos(docs)
     return {
         "items": [_doc_to_public(doc) for doc in docs],
         "total": total,
@@ -646,6 +704,7 @@ async def update_seller_order(
             updates["collected_total"] = None
 
     if len(updates) == 1 and updates.get("updated_at"):
+        await _attach_item_photos([doc])
         return _doc_to_public(doc)
 
     completing_order = (
@@ -676,6 +735,7 @@ async def update_seller_order(
         elif updated.get("status") != "completed" and any(updated.get(field) != doc.get(field) for field in updates if field != "updated_at"):
             await _notify_customer(doc["buyer_id"], str(doc["_id"]), "Pedido actualizado",
                                    f"La tienda actualizó los detalles del pedido #{order_code}. Revisa los cambios en tu cuenta.", "order_updated")
+    await _attach_item_photos([updated])
     return _doc_to_public(updated)
 
 
@@ -699,8 +759,14 @@ async def delete_seller_order(seller_id: str, order_id: str) -> None:
         {"_id": doc["_id"], "status": {"$in": list(OPEN_ORDER_STATUSES)}},
         {"$set": {"status": "cancelled", "cancelled_at": now, "updated_at": now}},
     )
-    from app.mensajeros.service import release_order_assignments
+    from app.mensajeros.service import (
+        couriers_on_open_assignment,
+        notify_couriers_of_store_cancel,
+        release_order_assignments,
+    )
+    active_couriers = await couriers_on_open_assignment(doc["_id"])
     await release_order_assignments([doc["_id"]], status="cancelled")
+    await notify_couriers_of_store_cancel(doc["_id"], active_couriers)
     from app.live.hub import publish_seller_data_update
     await publish_seller_data_update(seller_id, "orders", "products")
     if doc.get("buyer_id") and doc.get("payment_method") != "qvapay":
