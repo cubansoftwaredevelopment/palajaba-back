@@ -24,7 +24,7 @@ marketplace_router = APIRouter(prefix="/api/marketplace", tags=["marketplace"])
 
 @admin_router.get("/app-releases", response_model=list[AppReleasePublic])
 async def list_app_releases(
-    platform: Literal["android", "ios"] | None = Query(default=None),
+    platform: Literal["android"] | None = Query(default=None),
     _: dict = Depends(require_admin),
 ):
     return await app_releases_service.list_admin_releases(platform=platform)
@@ -38,7 +38,7 @@ async def list_app_releases(
 )
 async def create_app_release(
     file: UploadFile = File(...),
-    platform: Literal["android", "ios"] = Form(...),
+    platform: Literal["android"] = Form(...),
     version: str = Form(...),
     admin_payload: dict = Depends(require_admin),
 ):

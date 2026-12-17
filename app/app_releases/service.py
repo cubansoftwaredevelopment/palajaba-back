@@ -30,7 +30,7 @@ from app.database import (
 )
 from app.utils.datetime import to_utc_naive, utc_now
 
-AppPlatform = Literal["android", "ios"]
+AppPlatform = Literal["android"]
 
 MAX_RELEASES_PER_PLATFORM = 5
 MAX_APP_BYTES = 200 * 1024 * 1024
@@ -38,12 +38,10 @@ GRIDFS_CHUNK_BYTES = 1024 * 1024
 
 _PLATFORM_EXTENSIONS: dict[str, str] = {
     "android": ".apk",
-    "ios": ".ipa",
 }
 
 _CONTENT_TYPES: dict[str, str] = {
     "android": "application/vnd.android.package-archive",
-    "ios": "application/octet-stream",
 }
 
 
@@ -79,12 +77,20 @@ def _normalize_version(version: str | None) -> str:
 
 def _normalize_platform(platform: str | None) -> AppPlatform:
     value = str(platform or "").strip().lower()
-    if value not in ("android", "ios"):
+    if value != "android":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="La plataforma debe ser android o ios.",
+            detail="La plataforma debe ser android.",
         )
     return value  # type: ignore[return-value]
+
+
+def _require_android_release(doc: dict[str, Any]) -> None:
+    if str(doc.get("platform") or "") != "android":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Build no encontrado.",
+        )
 
 
 def _download_url(release_id: str) -> str:
@@ -124,7 +130,7 @@ async def map_user_app_downloads(
         user_id = str(doc.get("user_id") or "")
         platform = str(doc.get("platform") or "").strip().lower()
         version = str(doc.get("version") or "").strip()
-        if not user_id or platform not in ("android", "ios") or not version:
+        if not user_id or platform != "android" or not version:
             continue
         result.setdefault(user_id, []).append({"platform": platform, "version": version})
     for user_id, items in result.items():
@@ -170,7 +176,9 @@ async def _get_release_or_404(release_id: str) -> dict[str, Any]:
 
 async def get_release_metadata(release_id: str) -> AppReleasePublic:
     """Resuelve los metadatos públicos de un build concreto para avisos push."""
-    return _document_to_public(await _get_release_or_404(release_id))
+    doc = await _get_release_or_404(release_id)
+    _require_android_release(doc)
+    return _document_to_public(doc)
 
 
 async def _read_app_upload(file: UploadFile, platform: AppPlatform) -> tuple[bytes, str, str]:
@@ -255,7 +263,7 @@ async def _trim_platform_history(platform: AppPlatform) -> None:
 
 
 async def list_admin_releases(platform: str | None = None) -> list[AppReleasePublic]:
-    query: dict[str, Any] = {}
+    query: dict[str, Any] = {"platform": "android"}
     if platform:
         query["platform"] = _normalize_platform(platform)
     docs = await get_app_releases_collection().find(query).sort(
@@ -308,6 +316,7 @@ async def create_release(
 
 async def set_main_release(release_id: str) -> AppReleasePublic:
     doc = await _get_release_or_404(release_id)
+    _require_android_release(doc)
     collection = get_app_releases_collection()
     platform = doc["platform"]
     already_main = bool(doc.get("is_main"))
@@ -352,10 +361,9 @@ async def delete_release(release_id: str) -> AppReleaseDeleteResult:
 async def list_main_releases() -> AppReleaseMainsPublic:
     collection = get_app_releases_collection()
     android = await collection.find_one({"platform": "android", "is_main": True})
-    ios = await collection.find_one({"platform": "ios", "is_main": True})
     return AppReleaseMainsPublic(
         android=_document_to_public(android) if android else None,
-        ios=_document_to_public(ios) if ios else None,
+        ios=None,
     )
 
 
@@ -386,19 +394,15 @@ async def get_prompt_status(
 ) -> AppReleasePromptStatus:
     releases = get_app_releases_collection()
     records = get_app_download_records_collection()
-    android_main, ios_main, android_record, ios_record = await asyncio.gather(
+    android_main, android_record = await asyncio.gather(
         releases.find_one({"platform": "android", "is_main": True}),
-        releases.find_one({"platform": "ios", "is_main": True}),
         records.find_one(
             {"user_type": user_type, "user_id": str(user_id), "platform": "android"}
-        ),
-        records.find_one(
-            {"user_type": user_type, "user_id": str(user_id), "platform": "ios"}
         ),
     )
     return AppReleasePromptStatus(
         android=_platform_prompt_status(android_main, android_record),
-        ios=_platform_prompt_status(ios_main, ios_record),
+        ios=AppPlatformPromptStatus(),
     )
 
 
@@ -419,6 +423,7 @@ async def _iter_gridfs_chunks(grid_out: Any) -> AsyncIterator[bytes]:
 
 async def stream_release_file(release_id: str) -> StreamingResponse:
     doc = await _get_release_or_404(release_id)
+    _require_android_release(doc)
     filename = str(doc.get("original_filename") or "app.bin")
     media_type = str(doc.get("content_type") or "application/octet-stream")
     disposition = _attachment_disposition(filename)
@@ -498,6 +503,7 @@ async def record_authenticated_download(
     user_id: str,
 ) -> AppDownloadRecordResult:
     doc = await _get_release_or_404(release_id)
+    _require_android_release(doc)
     now = to_utc_naive(utc_now())
     platform = doc["platform"]
     version = doc["version"]

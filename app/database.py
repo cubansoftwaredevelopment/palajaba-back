@@ -377,7 +377,7 @@ def get_app_releases_collection() -> AsyncIOMotorCollection:
 
 
 def get_app_release_gridfs() -> AsyncIOMotorGridFSBucket:
-    """Binarios APK/IPA en GridFS (sobreviven deploys en Render)."""
+    """Binarios APK en GridFS (sobreviven deploys en Render)."""
     if db is None:
         raise RuntimeError("MongoDB no está conectado")
     return AsyncIOMotorGridFSBucket(db, bucket_name="app_release_files")

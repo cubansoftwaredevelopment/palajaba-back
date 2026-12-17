@@ -187,9 +187,9 @@ def app_update_notification_payload(*, platform: str, version: str, release_id: 
     normalized_platform = str(platform or "").strip().lower()
     normalized_version = str(version or "").strip()
     normalized_release_id = str(release_id or "").strip()
-    if normalized_platform not in ("android", "ios") or not normalized_version or not normalized_release_id:
+    if normalized_platform != "android" or not normalized_version or not normalized_release_id:
         return None
-    label = "Android" if normalized_platform == "android" else "Apple"
+    label = "Android"
     title = f"Actualización {label}"
     body = f"Ya está disponible la versión {normalized_version}. Ábrela para actualizar Pa' La Jaba."
     data = {

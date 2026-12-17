@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.utils.datetime import UtcDateTime
 
-AppPlatform = Literal["android", "ios"]
+AppPlatform = Literal["android"]
 
 
 class AppReleasePublic(BaseModel):

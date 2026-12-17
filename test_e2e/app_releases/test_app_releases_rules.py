@@ -39,6 +39,8 @@ class AppReleaseRulesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service._normalize_platform("Android"), "android")
         with self.assertRaises(HTTPException):
             service._normalize_platform("windows")
+        with self.assertRaises(HTTPException):
+            service._normalize_platform("ios")
 
     async def test_delete_main_blocked(self):
         doc = {
@@ -91,10 +93,10 @@ class AppReleaseRulesTests(unittest.IsolatedAsyncioTestCase):
         release_id = ObjectId()
         doc = {
             "_id": release_id,
-            "platform": "ios",
+            "platform": "android",
             "version": "2.0.0",
             "is_main": False,
-            "original_filename": "app.ipa",
+            "original_filename": "app.apk",
             "size_bytes": 10,
             "uploaded_at": None,
         }
@@ -115,7 +117,7 @@ class AppReleaseRulesTests(unittest.IsolatedAsyncioTestCase):
             result = await service.set_main_release(str(release_id))
         collection.update_many.assert_awaited()
         collection.update_one.assert_awaited()
-        notify_mock.assert_awaited_once_with(platform="ios", version="2.0.0", release_id=str(release_id))
+        notify_mock.assert_awaited_once_with(platform="android", version="2.0.0", release_id=str(release_id))
         self.assertTrue(result.is_main)
         self.assertEqual(result.version, "2.0.0")
 
