@@ -18,6 +18,10 @@ OTP_EXPIRES_IN_SECONDS = nox_provider.OTP_EXPIRES_IN_SECONDS
 
 
 async def send_otp(*, email: str | None = None, phone_e164: str | None = None) -> OtpSendResult:
+    email_value = str(email).strip() if email else None
+    if email_value and settings.otp_email_uses_nox:
+        return await nox_provider.send_otp(email=email_value)
+
     if settings.otp_verification_bypassed:
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=OTP_EXPIRES_IN_SECONDS)
         return OtpSendResult(
@@ -26,7 +30,6 @@ async def send_otp(*, email: str | None = None, phone_e164: str | None = None) -
             message="Modo desarrollo: verificación OTP omitida.",
         )
 
-    email_value = str(email).strip() if email else None
     phone_value = to_e164(phone_e164) if phone_e164 else ""
     sms_phone = phone_value if phone_value and can_send_sms(phone_value) else None
     if phone_e164 and not sms_phone and not email_value:

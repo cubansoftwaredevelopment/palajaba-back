@@ -50,6 +50,36 @@ class OtpManagerTests(unittest.IsolatedAsyncioTestCase):
             smtp_send.assert_awaited_once_with("tienda@test.com")
             nox_send.assert_not_awaited()
 
+    async def test_development_sends_email_otp_through_nox(self) -> None:
+        with (
+            patch.object(settings, "app_env", "development"),
+            patch(
+                "app.notifications.otp_manager.otp_manager.nox_provider.send_otp",
+                new_callable=AsyncMock,
+            ) as nox_send,
+            patch(
+                "app.notifications.otp_manager.otp_manager.send_email_otp",
+                new_callable=AsyncMock,
+            ) as smtp_send,
+        ):
+            nox_send.return_value = OtpSendResult(hash="nox-email-hash")
+            result = await send_otp(email="tienda@test.com", phone_e164="+5351234567")
+            self.assertEqual(result.hash, "nox-email-hash")
+            nox_send.assert_awaited_once_with(email="tienda@test.com")
+            smtp_send.assert_not_awaited()
+
+    async def test_development_still_skips_sms_otp(self) -> None:
+        with (
+            patch.object(settings, "app_env", "development"),
+            patch(
+                "app.notifications.otp_manager.otp_manager.nox_provider.send_otp",
+                new_callable=AsyncMock,
+            ) as nox_send,
+        ):
+            result = await send_otp(phone_e164="+5351234567")
+            self.assertEqual(result.hash, "development-otp-bypass")
+            nox_send.assert_not_awaited()
+
     async def test_email_otp_verifies_locally_without_nox(self) -> None:
         delivered: dict[str, str] = {}
 
