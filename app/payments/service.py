@@ -488,9 +488,15 @@ async def upload_evidence_image(seller_id: str, order_id: str, file: UploadFile)
 async def submit_evidence(seller_id: str, order_id: str, content: dict[str, Any]) -> dict[str, Any]:
     doc = await _seller_order(seller_id, order_id)
     qv = doc["qvapay"]
-    if qv.get("payment_status") != "paid" or qv.get("release_status") != "held" or doc.get("status") not in {"pending_confirmation", "in_transit"}:
-        raise HTTPException(status_code=409, detail="El pago debe confirmarse antes de enviar evidencia.")
     evidence = qv.get("evidence") or {}
+    store_evidence_open = evidence.get("status") not in {"accepted", "expired"}
+    open_statuses = {"pending_confirmation", "in_transit"}
+    # Pedidos QvaPay que el mensajero cerró antes de este arreglo quedaron en completed sin evidencia de la tienda.
+    wrongly_closed = doc.get("status") == "completed" and store_evidence_open and qv.get("release_status") == "held"
+    if qv.get("payment_status") != "paid" or qv.get("release_status") != "held":
+        raise HTTPException(status_code=409, detail="El pago debe confirmarse antes de enviar evidencia.")
+    if doc.get("status") not in open_statuses and not wrongly_closed:
+        raise HTTPException(status_code=409, detail="Este pedido ya no admite evidencia.")
     if evidence.get("status") == "pending":
         raise HTTPException(status_code=409, detail="El cliente debe responder la evidencia anterior.")
     clean = _safe_evidence_content(content)
@@ -498,13 +504,13 @@ async def submit_evidence(seller_id: str, order_id: str, content: dict[str, Any]
     evidence = {"content": clean, "status": "pending", "sent_at": now, "deadline": now + EVIDENCE_WINDOW}
     stored = qv.get("evidence")
     previous = stored if isinstance(stored, dict) and stored.get("content") else None
-    update: dict[str, Any] = {"$set": {"qvapay.evidence": evidence, "updated_at": now}}
+    update: dict[str, Any] = {"$set": {"qvapay.evidence": evidence, "updated_at": now, "status": "in_transit"}}
     if previous:
         update["$push"] = {"qvapay.evidence_history": previous}
     result = await get_orders_collection().update_one(
-        {"_id": doc["_id"], "status": {"$in": ["pending_confirmation", "in_transit"]}, "qvapay.payment_status": "paid",
+        {"_id": doc["_id"], "status": {"$in": ["pending_confirmation", "in_transit", "completed"]}, "qvapay.payment_status": "paid",
          "qvapay.release_status": "held",
-         "qvapay.evidence.status": {"$ne": "pending"}},
+         "qvapay.evidence.status": {"$nin": ["pending", "accepted", "expired"]}},
         update,
     )
     if result.modified_count != 1:

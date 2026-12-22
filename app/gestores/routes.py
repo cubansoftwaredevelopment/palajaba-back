@@ -9,7 +9,7 @@ from app.gestores.schemas import (
     GestorSelectedProductsUpdate,
     GestorSetupRequest,
 )
-from app.gestores import service as gestores_service
+from app.gestores import password_reset, service as gestores_service
 
 router = APIRouter(prefix="/api/gestores", tags=["gestores"])
 
@@ -30,6 +30,26 @@ async def gestor_setup(payload: GestorSetupRequest):
         password=payload.password,
         phone=payload.phone,
     )
+
+
+@router.post("/password-reset/start", response_model=password_reset.GestorPasswordResetStartResponse)
+async def start_password_reset(payload: password_reset.GestorPasswordResetStartRequest):
+    return await password_reset.start_password_reset(payload.store_name, payload.username)
+
+
+@router.post("/password-reset/otp/resend", response_model=password_reset.GestorPasswordResetStartResponse)
+async def resend_password_reset(payload: password_reset.GestorPasswordResetResendRequest):
+    return await password_reset.resend_password_reset(payload.challenge_id)
+
+
+@router.post("/password-reset/otp/confirm", response_model=password_reset.GestorPasswordResetConfirmResponse)
+async def confirm_password_reset(payload: password_reset.GestorPasswordResetConfirmRequest):
+    return await password_reset.confirm_password_reset(payload.challenge_id, payload.code)
+
+
+@router.post("/password-reset/complete", response_model=password_reset.GestorPasswordResetCompleteResponse)
+async def complete_password_reset(payload: password_reset.GestorPasswordResetCompleteRequest):
+    return await password_reset.complete_password_reset(payload.challenge_id, payload.password)
 
 
 @router.get("/me", response_model=GestorPublic)

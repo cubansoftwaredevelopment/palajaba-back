@@ -30,7 +30,7 @@ def _unique_phone(seed: ObjectId) -> str:
 
 def seller_document(*, seller_id: ObjectId, plan_tier: str) -> dict:
     now = to_utc_naive(utc_now())
-    return {
+    document = {
         "_id": seller_id,
         "status": "approved",
         "store_name": store_name(plan_tier, str(seller_id)),
@@ -56,6 +56,9 @@ def seller_document(*, seller_id: ObjectId, plan_tier: str) -> dict:
         "updated_at": now,
         "catalog_theme_e2e_marker": MARKER,
     }
+    if plan_tier == "custom":
+        document["plan_plugins"] = {}
+    return document
 
 
 def theme_update_payload(*, theme: str, primary_hex: str, primary_opacity: int) -> dict:

@@ -21,12 +21,12 @@ BOOLEAN_PLUGINS = (
     "automatic_orders",
     "manual_orders",
     "statistics",
+    "discounts",
 )
 QUANTITY_PLUGINS = (
     "gestores",
     "recommendation_boost",
     "mensajeros",
-    "discounts",
     "banners",
 )
 PLUGIN_IDS = BOOLEAN_PLUGINS + QUANTITY_PLUGINS
@@ -152,7 +152,7 @@ def require_plugin(doc: dict | None, key: str) -> None:
 
 def _legacy_enabled(doc: dict | None, key: str) -> bool:
     """Prestación incluida hoy en Básico, Pro, Premium o prueba, sin mirar plugins."""
-    from app.subscriptions.service import PREMIUM_PLAN_TIER, feature_plan_tier, plan_rank
+    from app.subscriptions.service import feature_plan_tier, plan_rank
 
     payload = doc or {}
     if payload.get("plan_tier") == "custom":
@@ -162,7 +162,7 @@ def _legacy_enabled(doc: dict | None, key: str) -> bool:
     if key in {"whatsapp_orders", "customers", "customer_notices", "automatic_orders", "manual_orders", "gestores"}:
         return True
     if key == "catalog_palette":
-        return tier == PREMIUM_PLAN_TIER
+        return True
     if key in {"mensajeros", "statistics", "discounts", "banners", "recommendation_boost"}:
         return paid_plus
     return False
@@ -188,7 +188,10 @@ def quantity_cap(doc: dict | None, key: str, *, legacy_limit: int | None, legacy
             base = int((payload.get("plan_plugins") or {}).get(key) or 0)
         except (TypeError, ValueError):
             base = 0
-        return max(0, base) + addon
+        owned = max(0, base) + addon
+        if key == "discounts":
+            return None if owned > 0 else 0
+        return owned
     if legacy_limit is None and legacy_included:
         return None
     if legacy_included and legacy_limit is None:
@@ -207,7 +210,8 @@ def plugin_access_map(doc: dict | None, *, gestores_cap: int | None) -> dict[str
             access[key] = gestores_cap
             continue
         if is_custom_plan(payload):
-            access[key] = selected_quantity(payload, key)
+            owned = selected_quantity(payload, key)
+            access[key] = None if key == "discounts" and owned > 0 else owned
             continue
         if _legacy_enabled(payload, key):
             access[key] = None

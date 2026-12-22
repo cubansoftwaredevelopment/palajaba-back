@@ -187,6 +187,11 @@ async def ensure_gestor_indexes() -> None:
         name="seller_username_unique",
     )
     await collection.create_index([("seller_id", ASCENDING)], name="seller_id_idx")
+    from app.database import get_gestor_password_reset_challenges_collection
+
+    reset_challenges = get_gestor_password_reset_challenges_collection()
+    await reset_challenges.create_index("expires_at", expireAfterSeconds=0)
+    await reset_challenges.create_index("gestor_id")
 
 
 def default_checkout_gestor_ids() -> list[str]:

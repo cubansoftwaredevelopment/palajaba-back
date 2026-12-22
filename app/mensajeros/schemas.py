@@ -36,6 +36,13 @@ class AssignmentFee(BaseModel):
     fee_amount: float = Field(ge=0)
     fee_currency: str
 
+    @model_validator(mode="after")
+    def fee_amount_is_finite(self):
+        if self.fee_amount != self.fee_amount or self.fee_amount in (float("inf"), float("-inf")):
+            raise ValueError("El monto del mensajero no es válido.")
+        self.fee_amount = round(float(self.fee_amount), 2)
+        return self
+
 
 class AssignBatchRequest(BaseModel):
     client_id: str | None = None

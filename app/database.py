@@ -171,6 +171,18 @@ def get_password_reset_challenges_collection() -> AsyncIOMotorCollection:
     return db["password_reset_challenges"]
 
 
+def get_mensajero_password_reset_challenges_collection() -> AsyncIOMotorCollection:
+    if db is None:
+        raise RuntimeError("MongoDB no está conectado")
+    return db["mensajero_password_reset_challenges"]
+
+
+def get_gestor_password_reset_challenges_collection() -> AsyncIOMotorCollection:
+    if db is None:
+        raise RuntimeError("MongoDB no está conectado")
+    return db["gestor_password_reset_challenges"]
+
+
 def get_registrations_collection() -> AsyncIOMotorCollection:
     if db is None:
         raise RuntimeError("MongoDB no está conectado")

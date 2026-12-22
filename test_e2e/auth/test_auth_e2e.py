@@ -162,7 +162,7 @@ class AuthE2ETests(unittest.TestCase):
         self.assertEqual(seller["plan_tier"], "standard")
         self.assertTrue(seller["has_product_discounts"])
         self.assertTrue(seller["has_statistics"])
-        self.assertFalse(seller["has_full_store_customization"])
+        self.assertTrue(seller["has_full_store_customization"])
 
         async def stored_terms():
             return await get_registrations_collection().find_one({"email": payload["email"]}, {"terms_version": 1, "terms_accepted_at": 1})

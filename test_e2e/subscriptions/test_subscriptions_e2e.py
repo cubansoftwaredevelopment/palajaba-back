@@ -43,13 +43,14 @@ class SubscriptionsE2ETests(unittest.TestCase):
         self.assertTrue(trial_body["has_product_discounts"])
         self.assertTrue(trial_body["has_statistics"])
         self.assertTrue(trial_body["has_store_banners"])
-        self.assertFalse(trial_body["has_full_store_customization"])
+        self.assertTrue(trial_body["has_full_store_customization"])
 
         self.assertEqual(basic_me.status_code, 200, basic_me.text)
         basic_body = basic_me.json()
         self.assertFalse(basic_body["is_trial"])
         self.assertFalse(basic_body["has_product_discounts"])
         self.assertFalse(basic_body["has_statistics"])
+        self.assertTrue(basic_body["has_full_store_customization"])
 
         self.assertEqual(premium_me.status_code, 200, premium_me.text)
         self.assertTrue(premium_me.json()["has_full_store_customization"])

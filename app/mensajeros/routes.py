@@ -3,7 +3,7 @@ from fastapi.responses import Response
 
 from app.auth.utils import require_active_seller, require_customer, require_mensajero
 from app.catalogs.media_storage import read_image_upload, store_image
-from app.mensajeros import service
+from app.mensajeros import password_reset, service
 from app.mensajeros.devices import register_device
 from app.mensajeros.schemas import (
     AssignBatchRequest,
@@ -66,6 +66,26 @@ async def login(payload: MensajeroLoginRequest):
 @panel_router.post("/setup")
 async def setup(payload: MensajeroSetupRequest):
     return await service.complete_setup(payload.setup_token, payload.password)
+
+
+@panel_router.post("/password-reset/start", response_model=password_reset.MensajeroPasswordResetStartResponse)
+async def start_password_reset(payload: password_reset.MensajeroPasswordResetStartRequest):
+    return await password_reset.start_password_reset(payload.username)
+
+
+@panel_router.post("/password-reset/otp/resend", response_model=password_reset.MensajeroPasswordResetStartResponse)
+async def resend_password_reset(payload: password_reset.MensajeroPasswordResetResendRequest):
+    return await password_reset.resend_password_reset(payload.challenge_id)
+
+
+@panel_router.post("/password-reset/otp/confirm", response_model=password_reset.MensajeroPasswordResetConfirmResponse)
+async def confirm_password_reset(payload: password_reset.MensajeroPasswordResetConfirmRequest):
+    return await password_reset.confirm_password_reset(payload.challenge_id, payload.code)
+
+
+@panel_router.post("/password-reset/complete", response_model=password_reset.MensajeroPasswordResetCompleteResponse)
+async def complete_password_reset(payload: password_reset.MensajeroPasswordResetCompleteRequest):
+    return await password_reset.complete_password_reset(payload.challenge_id, payload.password)
 
 
 @panel_router.get("/me")

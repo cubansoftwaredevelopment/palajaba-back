@@ -27,7 +27,7 @@ from app.database import (
     get_registrations_collection,
 )
 from app.utils.datetime import serialize_utc_datetime
-from app.live.hub import customer_hub, hub, publish_customer_notification, publish_seller_data_update
+from app.live.hub import customer_hub, hub, publish_seller_data_update
 from app.live.push import notify_device_tokens
 from app.mensajeros.devices import delete_mensajero_devices, list_device_tokens
 from app.mensajeros.analytics import local_date_in_range
@@ -163,6 +163,11 @@ async def ensure_mensajero_indexes() -> None:
     await get_mensajero_notifications_collection().create_index(
         [("mensajero_id", ASCENDING), ("created_at", DESCENDING)]
     )
+    from app.database import get_mensajero_password_reset_challenges_collection
+
+    reset_challenges = get_mensajero_password_reset_challenges_collection()
+    await reset_challenges.create_index("expires_at", expireAfterSeconds=0)
+    await reset_challenges.create_index("mensajero_id")
 
 
 async def _require_mensajeros_plan(seller_id: str) -> None:
@@ -528,10 +533,17 @@ async def assign_batch(seller_id: str, payload) -> dict:
                 raise HTTPException(status_code=409, detail="Fija el precio de la mensajería antes de pagarla por QvaPay.")
             if item.fee_currency != (order.get("delivery_currency") or item.fee_currency):
                 raise HTTPException(status_code=422, detail="El cobro QvaPay usa la moneda de la mensajería del pedido.")
-            if float(item.fee_amount) > float(price):
-                raise HTTPException(status_code=422, detail="El cobro no puede superar el precio de la mensajería.")
+            client_amount = round(float(price), 2)
+            courier_amount = round(float(item.fee_amount), 2)
+            store_amount = round(client_amount - courier_amount, 2)
+            if courier_amount < 0 or courier_amount > client_amount:
+                raise HTTPException(status_code=422, detail="La parte del mensajero no puede superar lo cobrado al cliente.")
+            if store_amount < 0 or store_amount > client_amount:
+                raise HTTPException(status_code=422, detail="La parte de la tienda no puede superar lo cobrado al cliente.")
+            if round(store_amount + courier_amount, 2) != client_amount:
+                raise HTTPException(status_code=422, detail="Lo cobrado al cliente debe ser la parte de la tienda más la del mensajero.")
             delivery_usd = float((order.get("qvapay") or {}).get("delivery_amount_usd") or 0)
-            fee_usd = round(delivery_usd * (float(item.fee_amount) / float(price)), 2) if float(price) else 0
+            fee_usd = round(delivery_usd * (courier_amount / client_amount), 2) if client_amount else 0
             if fee_usd > delivery_usd:
                 fee_usd = delivery_usd
         elif item.fee_currency not in ("CUP", "USD", "EUR", "QUSD"):
@@ -1110,13 +1122,16 @@ async def _notify_nearby_customers(batch: dict, lat: float, lng: float) -> None:
         if not buyer_id or buyer_id in notified_buyers:
             continue
         notified_buyers.add(buyer_id)
-        await publish_customer_notification(buyer_id, {
-            "id": f"nearby-{batch['_id']}-{buyer_id}",
-            "title": "El mensajero está cerca",
-            "content": "El mensajero está próximo a tu ubicación.",
-            "kind": "courier_nearby",
-            "order_id": str(order["_id"]),
-        })
+        from app.payments.service import _notify_customer
+
+        await _notify_customer(
+            buyer_id,
+            str(order["_id"]),
+            "El mensajero está cerca",
+            "El mensajero está próximo a tu ubicación.",
+            "courier_nearby",
+            sms=False,
+        )
 
 
 async def courier_evidence_pdf(order_id: str, *, seller_id: str | None = None, mensajero_id: str | None = None) -> tuple[bytes, str]:
@@ -1191,10 +1206,25 @@ async def submit_evidence(mensajero_id: str, order_id: str, *, note: str, image_
         {"_id": assignment["_id"]},
         {"$set": {"status": "closed", "evidence": evidence, "updated_at": now}},
     )
-    await get_orders_collection().update_one(
-        {"_id": assignment["order_id"], "status": {"$ne": "cancelled"}},
-        {"$set": {"status": "completed", "completed_at": now, "updated_at": now}},
+    order = await get_orders_collection().find_one(
+        {"_id": assignment["order_id"]},
+        {"payment_method": 1, "buyer_id": 1, "status": 1, "qvapay": 1},
     )
+    qvapay_waiting_store = (
+        (order or {}).get("payment_method") == "qvapay"
+        and ((order or {}).get("qvapay") or {}).get("release_status") != "released"
+    )
+    if qvapay_waiting_store:
+        # El mensajero cerró la ruta, pero la tienda todavía debe enviar la evidencia QvaPay.
+        await get_orders_collection().update_one(
+            {"_id": assignment["order_id"], "status": {"$nin": ["cancelled", "completed"]}},
+            {"$set": {"status": "in_transit", "updated_at": now}},
+        )
+    else:
+        await get_orders_collection().update_one(
+            {"_id": assignment["order_id"], "status": {"$ne": "cancelled"}},
+            {"$set": {"status": "completed", "completed_at": now, "updated_at": now}},
+        )
     open_left = await get_mensajeria_asignaciones_collection().count_documents(
         {"batch_id": assignment["batch_id"], "status": {"$in": list(ACTIVE_ASSIGNMENT)}}
     )
@@ -1212,7 +1242,6 @@ async def submit_evidence(mensajero_id: str, order_id: str, *, note: str, image_
             kind="courier_evidence",
             order_id=str(assignment["order_id"]),
         )
-        order = await get_orders_collection().find_one({"_id": assignment["order_id"]}, {"buyer_id": 1})
         buyer_id = str((order or {}).get("buyer_id") or "")
         if buyer_id:
             from app.payments.service import _notify_customer

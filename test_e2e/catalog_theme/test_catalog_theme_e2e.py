@@ -68,8 +68,34 @@ class CatalogThemeE2ETests(unittest.TestCase):
         self.assertEqual(stored["catalog_theme"], "red")
         self.assertEqual(stored["catalog_palette"]["primary"], {"hex": "#ff0000", "opacity": 50})
 
-    def test_standard_seller_cannot_customize_catalog_theme(self) -> None:
+    def test_standard_seller_saves_palette_and_public_catalog_reads_it(self) -> None:
         seller = seed_seller("standard")
+        payload = theme_update_payload(theme="blue", primary_hex="#2196f3", primary_opacity=100)
+
+        with api_client() as client:
+            saved = client.patch(
+                "/api/auth/me/catalog/theme",
+                headers=headers_for(seller),
+                json=payload,
+            )
+            self.assertEqual(saved.status_code, 200, saved.text)
+            public = client.get(
+                f"/api/marketplace/stores/{seller['store_slug']}/catalog",
+                params={
+                    "province_id": PROVINCE_ID,
+                    "municipality_id": SELLER_MUNICIPALITY_ID,
+                },
+            )
+
+        self.assertEqual(public.status_code, 200, public.text)
+        catalog = public.json()
+        self.assertEqual(catalog["catalog_theme"], "blue")
+        self.assertEqual(catalog["catalog_palette"]["primary"], {"hex": "#2196f3", "opacity": 100})
+        stored = load_seller(seller["seller_id"])
+        self.assertEqual(stored.get("catalog_theme"), "blue")
+
+    def test_custom_seller_without_palette_cannot_customize_catalog_theme(self) -> None:
+        seller = seed_seller("custom")
         payload = theme_update_payload(theme="blue", primary_hex="#2196f3", primary_opacity=100)
 
         with api_client() as client:

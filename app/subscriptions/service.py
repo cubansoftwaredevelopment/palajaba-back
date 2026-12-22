@@ -42,7 +42,7 @@ STORE_BANNERS_PLAN_REQUIRED_MESSAGE = (
     "Las portadas de tienda están disponibles en el plan Prueba y en los planes Pro y Premium."
 )
 CATALOG_THEME_PLAN_REQUIRED_MESSAGE = (
-    "La personalización del catálogo está disponible en el plan Premium."
+    "La personalización del catálogo no está incluida en tu plan."
 )
 
 
@@ -180,7 +180,7 @@ def seller_has_store_banners(doc: dict) -> bool:
 def seller_has_full_store_customization(doc: dict) -> bool:
     from app.subscriptions.plugins import feature_on
 
-    legacy = feature_plan_tier(doc) == PREMIUM_PLAN_TIER
+    legacy = doc.get("plan_tier") != "custom"
     return feature_on(doc, "catalog_palette", legacy=legacy)
 
 
