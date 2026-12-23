@@ -33,7 +33,7 @@ async def aggregate_product_counts_by_seller(
 
     collection = get_catalog_products_collection()
     pipeline = [
-        {"$match": {"seller_id": {"$in": seller_ids}}},
+        {"$match": {"seller_id": {"$in": seller_ids}, "deleted_at": None}},
         {
             "$group": {
                 "_id": "$seller_id",
