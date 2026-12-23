@@ -26,7 +26,7 @@ from app.notifications.schemas import SellerNotificationPublic
 from app.payments.qvapay import create_invoice, qvapay_escrow_configured, transfer_to_user, verify_qvapay_username
 from app.exchange_rates.service import get_cup_per_unit
 from app.catalogs.media_storage import read_image_upload, store_image
-from app.utils.dates import created_at_bounds
+from app.utils.dates import created_at_bounds, unread_or_recent_notices_query
 from app.utils.datetime import to_utc_naive, utc_now
 
 logger = logging.getLogger(__name__)
@@ -804,7 +804,10 @@ async def list_customer_notifications_page(
     customer_oid = _oid(customer_id, "Cliente no encontrado.")
     query: dict[str, Any] = {"customer_id": customer_oid}
     if unread:
-        query["read_at"] = None
+        if date_from is None and date_to is None:
+            query.update(unread_or_recent_notices_query())
+        else:
+            query["read_at"] = None
     created_bounds = created_at_bounds(date_from, date_to)
     if created_bounds:
         query["created_at"] = created_bounds

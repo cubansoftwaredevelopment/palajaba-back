@@ -48,7 +48,7 @@ from app.subscriptions.service import (
     subscription_days_remaining,
     warning_notification_content,
 )
-from app.utils.dates import created_at_bounds
+from app.utils.dates import created_at_bounds, unread_or_recent_notices_query
 from app.utils.datetime import to_utc_naive, utc_now
 
 logger = logging.getLogger(__name__)
@@ -1199,7 +1199,7 @@ async def list_seller_notifications_page(
 
     query: dict[str, Any] = {"seller_id": seller_object_id}
     if unread and date_from is None and date_to is None:
-        query["read_at"] = None
+        query.update(unread_or_recent_notices_query())
     created_bounds = created_at_bounds(date_from, date_to)
     if created_bounds:
         query["created_at"] = created_bounds

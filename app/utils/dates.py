@@ -2,7 +2,9 @@ from datetime import UTC, date, datetime, timedelta
 
 from fastapi import HTTPException, status
 
-from app.utils.datetime import APP_DISPLAY_TZ, to_utc_naive
+from app.utils.datetime import APP_DISPLAY_TZ, to_utc_naive, utc_now
+
+NOTICE_FEED_KEEP_READ = timedelta(hours=24)
 
 
 def parse_subscription_end(value: str | date | datetime | None) -> datetime | None:
@@ -22,6 +24,17 @@ def parse_subscription_end(value: str | date | datetime | None) -> datetime | No
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
         return to_utc_naive(parsed)
     return None
+
+
+def unread_or_recent_notices_query(now: datetime | None = None) -> dict:
+    """Avisos no leídos, más los de las últimas 24 h aunque ya se hayan leído."""
+    moment = to_utc_naive(now or utc_now())
+    return {
+        "$or": [
+            {"read_at": None},
+            {"created_at": {"$gte": moment - NOTICE_FEED_KEEP_READ}},
+        ]
+    }
 
 
 def created_at_bounds(start: date | None, end: date | None) -> dict | None:
