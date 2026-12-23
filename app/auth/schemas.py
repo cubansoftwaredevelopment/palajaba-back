@@ -393,6 +393,10 @@ class RegistrationPublic(BaseModel):
     is_launch_promo: bool = False
     store_slug: str | None = None
     profile_completed: bool = False
+    business_area: BusinessArea | None = None
+    delivery_areas: list[BusinessArea] = Field(default_factory=list)
+    offers_delivery: bool | None = None
+    business_location: BusinessLocation | None = None
     total_product_count: int = 0
     published_product_count: int = 0
     view_only_product_count: int = 0

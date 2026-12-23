@@ -4,6 +4,7 @@ from typing import Any
 
 from bson import ObjectId
 from fastapi import HTTPException, status
+from pydantic import ValidationError
 
 from app.constants import REJECTION_REASON_UNCONFIRMED_PAYMENT
 from app.database import get_registrations_collection
@@ -20,7 +21,13 @@ from app.auth.registration_insights import (
 from app.subscriptions.service import normalize_billing_period, normalize_plan_tier
 from app.subscriptions.service import expiry_notice_reset, expiry_notice_sent
 from app.discount_codes.service import validate_discount_code
-from app.auth.seller_profile import ensure_store_name_available, is_profile_complete
+from app.auth.profile_schemas import BusinessLocation
+from app.auth.seller_profile import (
+    _parse_business_area,
+    _parse_delivery_areas,
+    ensure_store_name_available,
+    is_profile_complete,
+)
 from app.subscriptions.service import (
     record_subscription_payment,
     registration_id_str,
@@ -65,6 +72,19 @@ def _positive_plugins(raw: Any) -> dict[str, int]:
 
 def _plan_plugins(doc: dict[str, Any]) -> dict[str, int]:
     return _positive_plugins(doc.get("plan_plugins"))
+
+
+def _parse_business_location(raw: Any) -> BusinessLocation | None:
+    if not isinstance(raw, dict) or raw.get("lat") is None or raw.get("lng") is None:
+        return None
+    try:
+        return BusinessLocation(
+            lat=raw["lat"],
+            lng=raw["lng"],
+            label=raw.get("label"),
+        )
+    except (TypeError, ValueError, ValidationError):
+        return None
 
 
 def document_to_public(
@@ -128,6 +148,10 @@ def document_to_public(
         is_launch_promo=bool(doc.get("is_launch_promo")),
         store_slug=doc.get("store_slug") or store_name_to_slug(doc["store_name"]),
         profile_completed=is_profile_complete(doc),
+        business_area=_parse_business_area(doc.get("business_area")),
+        delivery_areas=_parse_delivery_areas(doc.get("delivery_areas")),
+        offers_delivery=doc.get("offers_delivery"),
+        business_location=_parse_business_location(doc.get("business_location")),
         total_product_count=int(counts.get("total") or 0),
         published_product_count=int(counts.get("published") or 0),
         view_only_product_count=int(counts.get("view_only") or 0),
