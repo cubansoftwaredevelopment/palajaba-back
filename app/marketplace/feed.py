@@ -21,8 +21,10 @@ from app.marketplace.businesses import _business_to_public
 from app.marketplace.products import _product_to_public
 from app.marketplace.queries import (
     _and_currency,
+    _build_marketplace_products_query,
     _list_category_product_docs,
     _marketplace_product_query,
+    page_sorted_products,
 )
 from app.marketplace.sellers import (
     _build_marketplace_seller_context,
@@ -51,6 +53,7 @@ async def _aggregate_category_stats(
     province_id: str | None = None,
     municipality_id: str | None = None,
     sales_area_municipality_ids: list[str] | None = None,
+    include_unavailable: bool = False,
 ) -> dict[str, dict[str, int]]:
     seller_ids = list(dict.fromkeys([
         *local_seller_ids,
@@ -67,6 +70,7 @@ async def _aggregate_category_stats(
             province_id=province_id,
             municipality_id=municipality_id,
             sales_area_municipality_ids=sales_area_municipality_ids,
+            include_unavailable=include_unavailable,
         ),
         currency,
         qvapay_ids,
@@ -108,6 +112,7 @@ async def _stores_by_category(
     province_id: str,
     municipality_id: str,
     sales_area_municipality_ids: list[str] | None = None,
+    include_unavailable: bool = False,
 ) -> dict[str, list[MarketplaceBusinessPublic]]:
     if not category_ids:
         return {}
@@ -127,6 +132,7 @@ async def _stores_by_category(
             province_id=province_id,
             municipality_id=municipality_id,
             sales_area_municipality_ids=sales_area_municipality_ids,
+            include_unavailable=include_unavailable,
         ),
         currency,
         qvapay_ids,
@@ -321,24 +327,50 @@ async def list_availability_hints(
         ],
     )
 
+def _public_products(
+    product_docs: list[dict[str, Any]],
+    seller_by_id: dict[str, dict[str, Any]],
+    *,
+    province_id: str,
+    municipality_id: str,
+    sales_area_municipality_ids: list[str] | None,
+) -> list:
+    return [
+        item
+        for doc in product_docs
+        if (item := _product_to_public(
+            doc,
+            seller_by_id,
+            buyer_province_id=province_id,
+            buyer_municipality_id=municipality_id,
+            buyer_municipality_ids=sales_area_municipality_ids,
+        )) is not None
+    ]
+
+
 async def list_home_feed(
     province_id: str,
     municipality_id: str,
     *,
-    limit_per_category: int = DEFAULT_PAGE_SIZE,
-    section_limit: int | None = None,
-    section_offset: int = 0,
+    limit: int = DEFAULT_PAGE_SIZE,
+    offset: int = 0,
     municipios_adicionales: list[str] | None = None,
     currency: str | None = None,
     sort: str | None = None,
+    global_category_id: str | None = None,
 ) -> MarketplaceHomeFeedPublic:
     currency = _normalize_display_currencies(currency)
     province_name, municipality_name = _validate_location_ids(province_id, municipality_id)
     sales_area_municipality_ids = _selected_sales_area_municipality_ids(
         province_id, municipality_id, municipios_adicionales
     )
-    page_size = _normalize_page_size(limit_per_category)
-    safe_offset = max(0, section_offset)
+    page_size = _normalize_page_size(limit)
+    safe_offset = max(0, offset)
+    normalized_category = (
+        _normalize_marketplace_category_id(global_category_id)
+        if global_category_id and global_category_id.strip()
+        else None
+    )
     await refresh_popularity_window()
     seller_by_id, local_seller_ids, delivery_seller_ids, pickup_seller_ids = (
         await _build_marketplace_seller_context(
@@ -354,10 +386,11 @@ async def list_home_feed(
             province_name=province_name,
             municipality_id=municipality_id,
             municipality_name=municipality_name,
+            products=[],
             sections=[],
             total_products=0,
             total_sections=0,
-            limit=section_limit or 0,
+            limit=page_size,
             offset=safe_offset,
             has_more=False,
         )
@@ -370,86 +403,81 @@ async def list_home_feed(
         province_id=province_id,
         municipality_id=municipality_id,
         sales_area_municipality_ids=sales_area_municipality_ids,
+        include_unavailable=True,
     )
     category_ids = [
         category_id
         for category_id in _sort_category_ids(stats_by_category)
         if stats_by_category[category_id]["count"] > 0
     ]
-    total_sections = len(category_ids)
-    total_products = sum(stats_by_category[category_id]["count"] for category_id in category_ids)
-    if section_limit is None:
-        reported_limit = total_sections
-        page_category_ids = category_ids[safe_offset:]
-    else:
-        reported_limit = _normalize_page_size(section_limit)
-        page_category_ids = category_ids[safe_offset : safe_offset + reported_limit]
-
-    sections: list[MarketplaceCategorySectionPublic] = []
     stores_by_category = await _stores_by_category(
         local_seller_ids,
         delivery_seller_ids,
-        page_category_ids,
+        category_ids,
         seller_by_id,
         pickup_seller_ids=pickup_seller_ids or None,
         currency=currency,
         province_id=province_id,
         municipality_id=municipality_id,
         sales_area_municipality_ids=sales_area_municipality_ids,
+        include_unavailable=True,
     )
+    sections = [
+        MarketplaceCategorySectionPublic(
+            category_id=category_id,
+            category_name=_display_category_name(category_id),
+            products=[],
+            stores=stores_by_category.get(category_id, []),
+            total_products=stats_by_category[category_id]["count"],
+            has_more=False,
+        )
+        for category_id in category_ids
+    ]
 
-    for category_id in page_category_ids:
-        total_in_category = stats_by_category[category_id]["count"]
-
-        product_docs = await _list_category_product_docs(
-            local_seller_ids,
-            delivery_seller_ids,
-            category_id,
-            pickup_seller_ids=pickup_seller_ids or None,
-            currency=currency,
+    match_query = await _build_marketplace_products_query(
+        local_seller_ids,
+        delivery_seller_ids,
+        pickup_seller_ids=pickup_seller_ids or None,
+        global_category_id=normalized_category,
+        currency=currency,
+        province_id=province_id,
+        municipality_id=municipality_id,
+        sales_area_municipality_ids=sales_area_municipality_ids,
+        include_unavailable=True,
+    )
+    products_col = get_catalog_products_collection()
+    if match_query.get("_id"):
+        total_products = 0
+        product_docs: list[dict[str, Any]] = []
+    else:
+        total_products = await products_col.count_documents(match_query)
+        product_docs = await page_sorted_products(
+            products_col,
+            match_query,
             sort=sort,
+            offset=safe_offset,
             limit=page_size,
-            offset=0,
-            province_id=province_id,
-            municipality_id=municipality_id,
-            sales_area_municipality_ids=sales_area_municipality_ids,
         )
-        products = [
-            item
-            for doc in product_docs
-            if (item := _product_to_public(
-                doc,
-                seller_by_id,
-                buyer_province_id=province_id,
-                buyer_municipality_id=municipality_id,
-                buyer_municipality_ids=sales_area_municipality_ids,
-            )) is not None
-        ]
-        if not products:
-            continue
-
-        sections.append(
-            MarketplaceCategorySectionPublic(
-                category_id=category_id,
-                category_name=_display_category_name(category_id),
-                products=products,
-                stores=stores_by_category.get(category_id, []),
-                total_products=total_in_category,
-                has_more=total_in_category > len(products),
-            )
-        )
-
+    products = _public_products(
+        product_docs,
+        seller_by_id,
+        province_id=province_id,
+        municipality_id=municipality_id,
+        sales_area_municipality_ids=sales_area_municipality_ids,
+    )
+    loaded = safe_offset + len(products)
     return MarketplaceHomeFeedPublic(
         province_id=province_id,
         province_name=province_name,
         municipality_id=municipality_id,
         municipality_name=municipality_name,
+        products=products,
         sections=sections,
         total_products=total_products,
-        total_sections=total_sections,
-        limit=reported_limit,
+        total_sections=len(category_ids),
+        limit=page_size,
         offset=safe_offset,
-        has_more=safe_offset + len(page_category_ids) < total_sections,
+        has_more=loaded < total_products,
     )
 
 async def list_category_products(
@@ -503,6 +531,7 @@ async def list_category_products(
         province_id=province_id,
         municipality_id=municipality_id,
         sales_area_municipality_ids=sales_area_municipality_ids,
+        include_unavailable=True,
     )
     total_in_category = stats_by_category.get(normalized_category_id, {}).get("count", 0)
 
@@ -518,6 +547,7 @@ async def list_category_products(
         province_id=province_id,
         municipality_id=municipality_id,
         sales_area_municipality_ids=sales_area_municipality_ids,
+        include_unavailable=True,
     )
     products = [
         item

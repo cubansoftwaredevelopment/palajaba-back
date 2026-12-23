@@ -192,6 +192,7 @@ async def search_products(
         province_id=province_id,
         municipality_id=municipality_id,
         sales_area_municipality_ids=sales_area_municipality_ids,
+        include_unavailable=True,
     )
 
     products_col = get_catalog_products_collection()

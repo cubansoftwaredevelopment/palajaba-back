@@ -194,6 +194,7 @@ def _marketplace_product_query(
     province_id: str | None = None,
     municipality_id: str | None = None,
     sales_area_municipality_ids: list[str] | None = None,
+    include_unavailable: bool = False,
 ) -> dict[str, Any]:
     visibility: list[dict[str, Any]] = []
     if local_seller_ids:
@@ -206,11 +207,12 @@ def _marketplace_product_query(
         return {"_id": {"$exists": False}}
 
     query: dict[str, Any] = {
-        "is_available": True,
         "view_only": {"$ne": True},
         "deleted_at": None,
         "$or": visibility,
     }
+    if not include_unavailable:
+        query["is_available"] = True
     if extra:
         query.update(extra)
     if province_id and municipality_id:
@@ -325,6 +327,7 @@ async def _build_marketplace_products_query(
     province_id: str | None = None,
     municipality_id: str | None = None,
     sales_area_municipality_ids: list[str] | None = None,
+    include_unavailable: bool = False,
 ) -> dict[str, Any]:
     extra: dict[str, Any] = {}
     if global_category_id:
@@ -340,6 +343,7 @@ async def _build_marketplace_products_query(
         province_id=province_id,
         municipality_id=municipality_id,
         sales_area_municipality_ids=sales_area_municipality_ids,
+        include_unavailable=include_unavailable,
     )
     if query.get("_id"):
         return query
@@ -369,6 +373,7 @@ async def _list_category_product_docs(
     province_id: str | None = None,
     municipality_id: str | None = None,
     sales_area_municipality_ids: list[str] | None = None,
+    include_unavailable: bool = False,
 ) -> list[dict[str, Any]]:
     products_col = get_catalog_products_collection()
     query = await _build_marketplace_products_query(
@@ -380,6 +385,7 @@ async def _list_category_product_docs(
         province_id=province_id,
         municipality_id=municipality_id,
         sales_area_municipality_ids=sales_area_municipality_ids,
+        include_unavailable=include_unavailable,
     )
     if query.get("_id"):
         return []

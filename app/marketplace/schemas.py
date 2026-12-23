@@ -128,6 +128,7 @@ class MarketplaceHomeFeedPublic(BaseModel):
     province_name: str
     municipality_id: str
     municipality_name: str
+    products: list[MarketplaceProductPublic] = Field(default_factory=list)
     sections: list[MarketplaceCategorySectionPublic] = Field(default_factory=list)
     total_products: int = 0
     total_sections: int = 0
