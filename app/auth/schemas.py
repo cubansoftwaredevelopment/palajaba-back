@@ -64,13 +64,17 @@ class PlanUpgradePublic(BaseModel):
 
 
 class SellerCurrencyRate(BaseModel):
-    source: Literal["eltoque", "manual"] = "eltoque"
+    source: Literal["eltoque", "manual", "above", "below"] = "eltoque"
     amount: float | None = None
 
     @model_validator(mode="after")
     def manual_requires_amount(self):
         if self.source == "eltoque":
             self.amount = None
+            return self
+        if self.source in {"above", "below"}:
+            if self.amount is None or self.amount < 0.01 or self.amount > 1_000_000:
+                raise ValueError("Escribe un margen de al menos 0.01.")
             return self
         if self.amount is None or self.amount <= 0 or self.amount > 1_000_000:
             raise ValueError("Escribe una tasa manual mayor que cero.")

@@ -47,16 +47,31 @@ def get_cup_per_unit() -> dict[str, float]:
 
 
 def _currency_choice(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, dict) and raw.get("source") == "manual":
+    if isinstance(raw, dict):
+        source = raw.get("source")
         try:
             amount = float(raw.get("amount"))
         except (TypeError, ValueError):
             amount = 0
-        if amount > 0:
+        if source == "manual" and amount > 0:
             return {"source": "manual", "amount": amount}
+        if source in {"above", "below"} and amount >= 0.01:
+            return {"source": source, "amount": amount}
     if isinstance(raw, (int, float)) and float(raw) > 0:
         return {"source": "manual", "amount": float(raw)}
     return {"source": "eltoque", "amount": None}
+
+
+def apply_seller_rate_choice(platform_rate: float, choice: dict[str, Any]) -> float:
+    source = choice.get("source")
+    amount = float(choice.get("amount") or 0)
+    if source == "manual" and amount > 0:
+        return amount
+    if source == "above" and amount >= 0.01:
+        return platform_rate + amount
+    if source == "below" and amount >= 0.01:
+        return max(0.01, platform_rate - amount)
+    return platform_rate
 
 
 def normalize_seller_exchange_choices(seller: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -73,12 +88,13 @@ def normalize_seller_exchange_choices(seller: dict[str, Any]) -> dict[str, dict[
 
 
 def resolve_seller_cup_per_unit(seller: dict[str, Any]) -> dict[str, float]:
-    """Mezcla la tasa de elTOQUE con la manual de cada moneda que la tienda haya fijado."""
+    """Mezcla la tasa de elTOQUE con la manual o el margen de cada moneda."""
     merged = get_cup_per_unit()
     merged["CUP"] = 1.0
     for code, choice in normalize_seller_exchange_choices(seller).items():
-        if choice["source"] == "manual":
-            merged[code] = float(choice["amount"])
+        platform_rate = float(merged.get(code) or 0)
+        if platform_rate > 0 or choice["source"] == "manual":
+            merged[code] = apply_seller_rate_choice(platform_rate, choice)
     usd = merged.get("USD")
     if usd:
         merged["QUSD"] = float(usd)

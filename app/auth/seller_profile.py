@@ -407,6 +407,32 @@ def _public_exchange_rates(doc: dict[str, Any]) -> dict[str, Any]:
 
 
 async def update_seller_exchange_rates(seller_id: str, payload) -> SellerPublic:
+    from app.exchange_rates.service import get_cup_per_unit
+
+    platform = get_cup_per_unit()
+    labels = {"USD": "dólar", "EUR": "euro"}
+    for code in ("USD", "EUR"):
+        choice = getattr(payload, code)
+        if choice.source not in {"above", "below"}:
+            continue
+        rate = float(platform.get(code) or 0)
+        amount = float(choice.amount or 0)
+        if rate <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"No hay tasa de elTOQUE para el {labels[code]}.",
+            )
+        if amount > rate:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"El margen del {labels[code]} no puede ser mayor que la tasa de elTOQUE.",
+            )
+        if choice.source == "below" and rate - amount <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"El margen del {labels[code]} debe dejar una tasa mayor que cero.",
+            )
+
     doc = await _get_seller_doc(seller_id)
     now = to_utc_naive(utc_now())
     collection = get_registrations_collection()
