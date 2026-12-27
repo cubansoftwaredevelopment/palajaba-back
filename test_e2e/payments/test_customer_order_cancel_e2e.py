@@ -15,11 +15,13 @@ from test_e2e.payments.utils.customer_cancel import (
     MESSENGER_PHONE,
     cleanup_case,
     customer_order,
+    customer_phone,
     patched_client,
     seed_customer,
     seed_messenger,
     seed_order,
     seed_route,
+    seller_phone,
     sms_phones,
 )
 from test_e2e.products.utils.fixtures import seed_seller
@@ -29,12 +31,20 @@ from test_e2e.utils.database import mongo_configured, run_db
 
 @unittest.skipUnless(mongo_configured(), "MONGODB_URL no configurada")
 class CustomerOrderCancelE2ETests(unittest.TestCase):
+    def assert_cancel_sms_goes_to_store_only(self, sms, store_phone: str, buyer_phone: str) -> None:
+        phones = sms_phones(sms)
+        self.assertIn(f"+53{store_phone}", phones)
+        self.assertNotIn(f"+53{buyer_phone}", phones)
+        self.assertNotIn(f"+53{MESSENGER_PHONE}", phones)
+
     def test_contact_order_cancels_before_the_route_starts(self) -> None:
         seller = seed_seller(plan_tier="basic")
         self.addCleanup(lambda: run_db(lambda: cleanup_case(seller["seller_id"])))
         customer_id = run_db(lambda: seed_customer())
         order_id = run_db(lambda: seed_order(seller, customer_id, payment="contact"))
         headers = customer_auth_headers(customer_id=customer_id)
+        store_phone = run_db(lambda: seller_phone(seller["seller_id"]))
+        buyer_phone = run_db(lambda: customer_phone(customer_id))
 
         with patched_client() as (client, transfer, push, sms):
             cancelled = client.post(f"/api/customers/me/orders/{order_id}/cancel", headers=headers)
@@ -44,7 +54,7 @@ class CustomerOrderCancelE2ETests(unittest.TestCase):
             self.assertIsNone(cancelled.json()["refund_amount_usd"])
             transfer.assert_not_awaited()
             push.assert_not_awaited()
-            self.assertNotIn(f"+53{MESSENGER_PHONE}", sms_phones(sms))
+            self.assert_cancel_sms_goes_to_store_only(sms, store_phone, buyer_phone)
             listed = customer_order(client, headers, order_id)
             self.assertEqual(listed["status"], "cancelled")
             self.assertFalse(listed["route_started"])
@@ -55,6 +65,8 @@ class CustomerOrderCancelE2ETests(unittest.TestCase):
         customer_id = run_db(lambda: seed_customer())
         order_id = run_db(lambda: seed_order(seller, customer_id, payment="qvapay", paid=True))
         headers = customer_auth_headers(customer_id=customer_id)
+        store_phone = run_db(lambda: seller_phone(seller["seller_id"]))
+        buyer_phone = run_db(lambda: customer_phone(customer_id))
 
         with patched_client() as (client, transfer, push, sms):
             cancelled = client.post(f"/api/customers/me/orders/{order_id}/cancel", headers=headers)
@@ -68,7 +80,7 @@ class CustomerOrderCancelE2ETests(unittest.TestCase):
                 f"store-order-{order_id}-customer-cancel",
             )
             push.assert_not_awaited()
-            self.assertNotIn(f"+53{MESSENGER_PHONE}", sms_phones(sms))
+            self.assert_cancel_sms_goes_to_store_only(sms, store_phone, buyer_phone)
             stored = run_db(lambda: get_orders_collection().find_one({"_id": ObjectId(order_id)}))
             self.assertEqual(stored["status"], "cancelled")
             self.assertEqual(stored["cancelled_by"], "customer")
@@ -83,6 +95,8 @@ class CustomerOrderCancelE2ETests(unittest.TestCase):
         customer_id = run_db(lambda: seed_customer())
         order_id = run_db(lambda: seed_order(seller, customer_id, payment="qvapay", paid=False))
         headers = customer_auth_headers(customer_id=customer_id)
+        store_phone = run_db(lambda: seller_phone(seller["seller_id"]))
+        buyer_phone = run_db(lambda: customer_phone(customer_id))
 
         with patched_client() as (client, transfer, push, sms):
             cancelled = client.post(f"/api/customers/me/orders/{order_id}/cancel", headers=headers)
@@ -90,7 +104,7 @@ class CustomerOrderCancelE2ETests(unittest.TestCase):
             self.assertFalse(cancelled.json()["refunded"])
             transfer.assert_not_awaited()
             push.assert_not_awaited()
-            self.assertNotIn(f"+53{MESSENGER_PHONE}", sms_phones(sms))
+            self.assert_cancel_sms_goes_to_store_only(sms, store_phone, buyer_phone)
             stored = run_db(lambda: get_orders_collection().find_one({"_id": ObjectId(order_id)}))
             self.assertEqual(stored["status"], "cancelled")
             self.assertEqual(stored["qvapay"]["payment_status"], "cancelled")
@@ -148,6 +162,8 @@ class CustomerOrderCancelE2ETests(unittest.TestCase):
         messenger_id = run_db(lambda: seed_messenger(seller["seller_id"]))
         run_db(lambda: seed_route(seller["seller_id"], order_id, started=False, messenger_id=messenger_id))
         headers = customer_auth_headers(customer_id=customer_id)
+        store_phone = run_db(lambda: seller_phone(seller["seller_id"]))
+        buyer_phone = run_db(lambda: customer_phone(customer_id))
 
         with patched_client() as (client, transfer, push, sms):
             listed = customer_order(client, headers, order_id)
@@ -155,7 +171,7 @@ class CustomerOrderCancelE2ETests(unittest.TestCase):
             cancelled = client.post(f"/api/customers/me/orders/{order_id}/cancel", headers=headers)
             self.assertEqual(cancelled.status_code, 200, cancelled.text)
             transfer.assert_not_awaited()
-            self.assertNotIn(f"+53{MESSENGER_PHONE}", sms_phones(sms))
+            self.assert_cancel_sms_goes_to_store_only(sms, store_phone, buyer_phone)
             assignment = run_db(lambda: get_mensajeria_asignaciones_collection().find_one({"order_id": ObjectId(order_id)}))
             self.assertEqual(assignment["status"], "cancelled")
             notice = run_db(lambda: get_mensajero_notifications_collection().find_one({"mensajero_id": ObjectId(messenger_id)}))

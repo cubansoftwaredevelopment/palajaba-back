@@ -100,6 +100,10 @@ from datetime import timedelta
 from bson import ObjectId
 from fastapi import HTTPException, status
 
+from app.admin.pending_confirmations import (
+    forget_pending_from_challenge,
+    remember_pending_from_seller_challenge,
+)
 from app.database import get_registration_otp_challenges_collection
 from app.auth.utils import (
     create_seller_token,
@@ -243,6 +247,8 @@ async def start_registration_otp(payload: RegisterRequest) -> RegisterOtpStartRe
                 "custom_payment_method": (custom_purchase or {}).get("payment_method"),
             }},
         )
+        existing["store_name"] = payload.store_name
+        await remember_pending_from_seller_challenge(existing)
         return RegisterOtpStartResponse(
             challenge_id=str(existing["_id"]),
             email_expires_at=existing.get("email_expires_at"),
@@ -297,6 +303,8 @@ async def start_registration_otp(payload: RegisterRequest) -> RegisterOtpStartRe
         "expires_at": now + timedelta(seconds=CHALLENGE_TTL_SECONDS),
     }
     result = await collection.insert_one(document)
+    document["_id"] = result.inserted_id
+    await remember_pending_from_seller_challenge(document)
     sent_email = not (same_email and same_email.get("email_hash"))
     sent_phone = not (same_phone and same_phone.get("phone_hash"))
     if settings.otp_verification_bypassed:
@@ -349,6 +357,8 @@ async def resend_registration_otp(*, challenge_id: str, channel: str) -> Registe
         )
 
     await collection.update_one({"_id": doc["_id"]}, {"$set": updates})
+    doc.update(updates)
+    await remember_pending_from_seller_challenge(doc)
     return RegisterOtpStartResponse(
         challenge_id=challenge_id,
         email_expires_at=email_expires_at,
@@ -370,15 +380,23 @@ async def confirm_registration_otp(
     if not doc.get("email_verified"):
         await verify_otp(otp_hash=doc.get("email_hash") or "", code=email_code)
         await collection.update_one({"_id": doc["_id"]}, {"$set": {"email_verified": True}})
+        doc["email_verified"] = True
+        await remember_pending_from_seller_challenge(doc)
     if not doc.get("phone_verified"):
         await verify_otp(otp_hash=doc.get("phone_hash") or "", code=phone_code)
         await collection.update_one({"_id": doc["_id"]}, {"$set": {"phone_verified": True}})
+        doc["phone_verified"] = True
+        await remember_pending_from_seller_challenge(doc)
 
     if doc.get("kind") == "paid":
         await collection.update_one(
             {"_id": doc["_id"]},
             {"$set": {"payment_pending": True, "expires_at": to_utc_naive(utc_now()) + timedelta(days=7)}},
         )
+        doc["payment_pending"] = True
+        doc["email_verified"] = True
+        doc["phone_verified"] = True
+        await remember_pending_from_seller_challenge(doc)
         return RegisterOtpConfirmResponse(
             id=challenge_id,
             status="pending",
@@ -414,6 +432,7 @@ async def confirm_registration_otp(
             store_name=registration.store_name,
         )
     await collection.delete_one({"_id": doc["_id"]})
+    await forget_pending_from_challenge("seller", doc)
 
     access_token = None
     if is_trial or is_account or registration.status == "pending":
@@ -481,6 +500,7 @@ async def complete_registration_payment(
             store_name=registration.store_name,
         )
     await collection.delete_one({"_id": doc["_id"]})
+    await forget_pending_from_challenge("seller", doc)
     token = create_seller_token(seller_id=registration.id, store_name=registration.store_name)
     message = (
         "Tu plan se pagó correctamente y tu tienda está activa."

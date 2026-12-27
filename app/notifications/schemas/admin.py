@@ -16,6 +16,7 @@ NotificationAudienceInput = Literal[
     "standard_quarterly",
     "standard_yearly",
     "customers",
+    "pending_confirmation",
     "single",
 ]
 
@@ -30,6 +31,7 @@ class AdminNotificationCreate(BaseModel):
     seller_id: str | None = Field(default=None, min_length=1, max_length=40)
     seller_ids: list[str] = Field(default_factory=list)
     customer_ids: list[str] = Field(default_factory=list)
+    pending_ids: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_targets(self) -> "AdminNotificationCreate":
@@ -37,11 +39,14 @@ class AdminNotificationCreate(BaseModel):
         if not groups and self.audience and self.audience != "single":
             groups = [self.audience]
         include_customers = "customers" in groups
-        groups = [item for item in groups if item != "customers"]
+        include_pending = "pending_confirmation" in groups
+        groups = [item for item in groups if item not in {"customers", "pending_confirmation"}]
         if "all" in groups:
             groups = ["all"]
         if include_customers:
             groups.append("customers")
+        if include_pending:
+            groups.append("pending_confirmation")
 
         ids: list[str] = []
         seen: set[str] = set()
@@ -61,12 +66,22 @@ class AdminNotificationCreate(BaseModel):
             seen_customers.add(customer_id)
             customer_ids.append(customer_id)
 
-        if not groups and not ids and not customer_ids:
-            raise ValueError("Elige al menos un grupo, un negocio o un cliente.")
+        pending_ids: list[str] = []
+        seen_pending: set[str] = set()
+        for raw in self.pending_ids or []:
+            pending_id = str(raw or "").strip()
+            if not pending_id or pending_id in seen_pending:
+                continue
+            seen_pending.add(pending_id)
+            pending_ids.append(pending_id)
+
+        if not groups and not ids and not customer_ids and not pending_ids:
+            raise ValueError("Elige al menos un grupo, un negocio, un cliente o un usuario pendiente.")
 
         self.audiences = groups
         self.seller_ids = ids
         self.customer_ids = customer_ids
+        self.pending_ids = pending_ids
         self.seller_id = ids[0] if len(ids) == 1 and not groups else None
         if not groups:
             self.audience = "single"
@@ -92,6 +107,7 @@ class AdminNotificationSendResult(BaseModel):
     created_at: UtcDateTime
     target_store_name: str | None = None
     target_store_names: list[str] = Field(default_factory=list)
+    target_pending_names: list[str] = Field(default_factory=list)
     sms_sent: bool = False
     sms_send_count: int = 0
     sms_error: str | None = None
@@ -108,4 +124,5 @@ class AdminNotificationBroadcastPublic(BaseModel):
     created_at: UtcDateTime
     target_store_name: str | None = None
     target_store_names: list[str] = Field(default_factory=list)
+    target_pending_names: list[str] = Field(default_factory=list)
     sms_send_count: int = 0

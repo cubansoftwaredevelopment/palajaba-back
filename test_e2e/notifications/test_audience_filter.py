@@ -58,8 +58,10 @@ class AudienceFilterTests(unittest.TestCase):
         self.assertEqual(_stored_audience([], ["abc"]), "single")
         self.assertEqual(_stored_audience(["all"], []), "all")
         self.assertEqual(_stored_audience(["customers"], []), "customers")
+        self.assertEqual(_stored_audience(["pending_confirmation"], []), "pending_confirmation")
         self.assertEqual(_stored_audience(["all", "customers"], []), "mixed")
         self.assertEqual(_stored_audience(["premium_monthly", "customers"], []), "mixed")
+        self.assertEqual(_stored_audience(["customers", "pending_confirmation"], []), "mixed")
 
     def test_create_accepts_specific_customers(self) -> None:
         payload = AdminNotificationCreate(
@@ -88,3 +90,14 @@ class AudienceFilterTests(unittest.TestCase):
         )
         self.assertEqual(payload.audiences, ["customers"])
         self.assertEqual(payload.audience, "customers")
+
+    def test_create_accepts_pending_confirmation_users(self) -> None:
+        payload = AdminNotificationCreate(
+            title="Aviso",
+            content="Texto del aviso",
+            audience="pending_confirmation",
+            audiences=["pending_confirmation"],
+            pending_ids=["aaaaaaaaaaaaaaaaaaaaaaaa"],
+        )
+        self.assertEqual(payload.audiences, ["pending_confirmation"])
+        self.assertEqual(payload.pending_ids, ["aaaaaaaaaaaaaaaaaaaaaaaa"])

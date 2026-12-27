@@ -30,6 +30,7 @@ async def send_notification(
         audiences=payload.audiences,
         seller_ids=payload.seller_ids,
         customer_ids=payload.customer_ids,
+        pending_ids=payload.pending_ids,
     )
 
 

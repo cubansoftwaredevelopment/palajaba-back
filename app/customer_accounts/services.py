@@ -6,6 +6,10 @@ from typing import Any
 from bson import ObjectId
 from fastapi import HTTPException, UploadFile
 
+from app.admin.pending_confirmations import (
+    forget_pending_from_challenge,
+    remember_pending_from_customer_challenge,
+)
 from app.auth.utils import create_customer_token, hash_password, verify_password
 from app.config import settings
 from app.database import (
@@ -114,6 +118,11 @@ async def start_customer_registration(payload: CustomerRegisterRequest) -> Custo
                 **accepted,
             }},
         )
+        existing.update({
+            "full_name": payload.full_name,
+            "identity_card": payload.identity_card,
+        })
+        await remember_pending_from_customer_challenge(existing)
         return CustomerOtpStartResponse(
             challenge_id=str(existing["_id"]),
             email_expires_at=existing.get("email_expires_at"),
@@ -160,6 +169,8 @@ async def start_customer_registration(payload: CustomerRegisterRequest) -> Custo
         "expires_at": now + timedelta(seconds=OTP_EXPIRES_IN_SECONDS),
     }
     result = await get_customer_otp_challenges_collection().insert_one(document)
+    document["_id"] = result.inserted_id
+    await remember_pending_from_customer_challenge(document)
     sent_email = not (same_email and same_email.get("email_hash"))
     sent_phone = not (same_phone and same_phone.get("phone_hash"))
     if settings.otp_verification_bypassed:
@@ -193,6 +204,8 @@ async def resend_customer_registration(payload: CustomerOtpResendRequest) -> Cus
         updates = {"phone_hash": sent.hash, "phone_verified": False, "phone_expires_at": sent.expires_at}
         email_expiry, phone_expiry = doc.get("email_expires_at"), sent.expires_at
     await get_customer_otp_challenges_collection().update_one({"_id": doc["_id"]}, {"$set": updates})
+    doc.update(updates)
+    await remember_pending_from_customer_challenge(doc)
     return CustomerOtpStartResponse(
         challenge_id=payload.challenge_id,
         email_expires_at=email_expiry,
@@ -208,9 +221,13 @@ async def confirm_customer_registration(payload: CustomerOtpConfirmRequest) -> C
     if not doc.get("email_verified"):
         await verify_otp(otp_hash=doc["email_hash"], code=payload.email_code)
         await challenges.update_one({"_id": doc["_id"]}, {"$set": {"email_verified": True}})
+        doc["email_verified"] = True
+        await remember_pending_from_customer_challenge(doc)
     if not doc.get("phone_verified"):
         await verify_otp(otp_hash=doc["phone_hash"], code=payload.phone_code)
         await challenges.update_one({"_id": doc["_id"]}, {"$set": {"phone_verified": True}})
+        doc["phone_verified"] = True
+        await remember_pending_from_customer_challenge(doc)
     customer = {
         "full_name": doc["full_name"],
         "email": doc["email"],
@@ -232,6 +249,7 @@ async def confirm_customer_registration(payload: CustomerOtpConfirmRequest) -> C
         raise HTTPException(status_code=409, detail="El correo, teléfono o carnet ya pertenece a una cuenta.") from exc
     customer["_id"] = result.inserted_id
     await challenges.delete_one({"_id": doc["_id"]})
+    await forget_pending_from_challenge("customer", doc)
     return CustomerLoginResponse(
         access_token=create_customer_token(customer_id=str(result.inserted_id), full_name=customer["full_name"]),
         customer=customer_public(customer),
@@ -783,6 +801,7 @@ async def cancel_customer_order(customer_id: str, order_id: str) -> dict[str, An
             "Pedido cancelado",
             f"Cancelamos el pedido #{order_code} y devolvimos {amount_label} USD a tu QvaPay.",
             "order_cancelled",
+            sms=False,
         )
         await _notify_seller(
             order.get("seller_id"),
@@ -798,6 +817,7 @@ async def cancel_customer_order(customer_id: str, order_id: str) -> dict[str, An
             "Pedido cancelado",
             f"Cancelamos el pedido #{order_code}.",
             "order_cancelled",
+            sms=False,
         )
         await _notify_seller(
             order.get("seller_id"),

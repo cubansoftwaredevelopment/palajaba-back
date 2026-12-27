@@ -9,6 +9,10 @@ from fastapi import HTTPException, status
 from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
+from app.admin.pending_confirmations import (
+    load_pending_confirmations,
+    load_pending_confirmations_by_ids,
+)
 from app.database import (
     get_customer_notifications_collection,
     get_customers_collection,
@@ -481,7 +485,7 @@ def _filter_sellers_by_audience(
 
 
 def _seller_audiences(audiences: list[str]) -> list[str]:
-    return [item for item in audiences if item and item not in {"single", "customers"}]
+    return [item for item in audiences if item and item not in {"single", "customers", "pending_confirmation"}]
 
 
 def _filter_sellers_by_audiences(
@@ -520,9 +524,10 @@ def _explicit_store_names(sellers: list[dict[str, Any]], seller_ids: list[str]) 
 def _broadcast_recipient_count(row: dict[str, Any]) -> int:
     seller_count = row.get("seller_count")
     customer_count = row.get("customer_count")
-    if seller_count is None and customer_count is None:
+    pending_count = row.get("pending_count")
+    if seller_count is None and customer_count is None and pending_count is None:
         return int(row.get("doc_count") or 0)
-    return int(seller_count or 0) + int(customer_count or 0)
+    return int(seller_count or 0) + int(customer_count or 0) + int(pending_count or 0)
 
 
 def _broadcast_store_names(row: dict[str, Any]) -> list[str]:
@@ -537,12 +542,42 @@ def _broadcast_store_names(row: dict[str, Any]) -> list[str]:
     return [single] if single else []
 
 
+def _broadcast_pending_names(row: dict[str, Any]) -> list[str]:
+    return [
+        str(name).strip()
+        for name in (row.get("target_pending_names") or [])
+        if str(name).strip()
+    ]
+
+
+def _pending_display_name(doc: dict[str, Any]) -> str:
+    if doc.get("kind") == "seller":
+        return str(doc.get("store_name") or doc.get("display_name") or "Negocio").strip() or "Negocio"
+    return str(doc.get("full_name") or doc.get("display_name") or "Cliente").strip() or "Cliente"
+
+
+def _pending_sms_targets(docs: list[dict[str, Any]]) -> list[dict[str, str]]:
+    targets: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for doc in docs:
+        phone = _seller_phone_e164(doc)
+        if not phone or phone in seen:
+            continue
+        seen.add(phone)
+        targets.append({"phone": phone, "name": _pending_display_name(doc)})
+    return targets
+
+
 def _stored_audience(groups: list[str], seller_ids: list[str]) -> str:
     seller_groups = _seller_audiences(groups)
     has_customers = "customers" in groups
-    if has_customers and not seller_groups and not seller_ids:
-        return "customers"
-    if has_customers and (seller_groups or seller_ids):
+    has_pending = "pending_confirmation" in groups
+    extra_groups = int(has_customers) + int(has_pending)
+    if extra_groups and not seller_groups and not seller_ids:
+        if extra_groups > 1:
+            return "mixed"
+        return "pending_confirmation" if has_pending else "customers"
+    if extra_groups and (seller_groups or seller_ids):
         return "mixed"
     if "all" in seller_groups:
         return "all"
@@ -716,16 +751,20 @@ async def send_notification_to_sellers(
     audiences: list[str] | None = None,
     seller_ids: list[str] | None = None,
     customer_ids: list[str] | None = None,
+    pending_ids: list[str] | None = None,
 ) -> AdminNotificationSendResult:
     groups = [item for item in (audiences or []) if item and item != "single"]
     if not groups and audience and audience != "single":
         groups = [audience]
     include_customers = "customers" in groups
+    include_pending = "pending_confirmation" in groups
     groups = _seller_audiences(groups)
     if "all" in groups:
         groups = ["all"]
     if include_customers:
         groups = [*groups, "customers"]
+    if include_pending:
+        groups = [*groups, "pending_confirmation"]
 
     ids: list[str] = []
     seen_ids: set[str] = set()
@@ -745,11 +784,27 @@ async def send_notification_to_sellers(
         seen_customers.add(key)
         customer_id_list.append(key)
 
+    pending_id_list: list[str] = []
+    seen_pending: set[str] = set()
+    for raw in pending_ids or []:
+        key = str(raw or "").strip()
+        if not key or key in seen_pending:
+            continue
+        seen_pending.add(key)
+        pending_id_list.append(key)
+
     seller_groups = _seller_audiences(groups)
-    if not seller_groups and not ids and not include_customers and not customer_id_list:
+    if (
+        not seller_groups
+        and not ids
+        and not include_customers
+        and not customer_id_list
+        and not include_pending
+        and not pending_id_list
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Elige al menos un grupo, un negocio o un cliente.",
+            detail="Elige al menos un grupo, un negocio, un cliente o un usuario pendiente.",
         )
 
     sellers = (
@@ -763,21 +818,32 @@ async def send_notification_to_sellers(
         customers = await _load_customers_by_ids(customer_id_list)
     else:
         customers = []
+    if include_pending:
+        pending_users = await load_pending_confirmations()
+    elif pending_id_list:
+        pending_users = await load_pending_confirmations_by_ids(pending_id_list)
+    else:
+        pending_users = []
     stored_audiences = list(groups)
     if customers and "customers" not in stored_audiences:
         stored_audiences.append("customers")
+    if pending_users and "pending_confirmation" not in stored_audiences:
+        stored_audiences.append("pending_confirmation")
     if not stored_audiences:
         stored_audiences = ["single"]
     audience = _stored_audience(stored_audiences, ids)
     target_store_names = _explicit_store_names(sellers, ids)
     target_store_name = target_store_names[0] if target_store_names else None
+    target_pending_names = [_pending_display_name(doc) for doc in pending_users] if pending_id_list and not include_pending else []
+    pending_sms_targets = _pending_sms_targets(pending_users)
 
-    if not sellers and not customers:
-        detail = (
-            "No hay clientes para recibir la notificación."
-            if include_customers and not seller_groups and not ids
-            else _audience_empty_message(seller_groups[0] if len(seller_groups) == 1 else "mixed")
-        )
+    if not sellers and not customers and not pending_users:
+        if include_pending and not seller_groups and not ids and not include_customers:
+            detail = "No hay usuarios pendientes de confirmación para recibir la notificación."
+        elif include_customers and not seller_groups and not ids:
+            detail = "No hay clientes para recibir la notificación."
+        else:
+            detail = _audience_empty_message(seller_groups[0] if len(seller_groups) == 1 else "mixed")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
     try:
@@ -804,8 +870,11 @@ async def send_notification_to_sellers(
             "audiences": stored_audiences,
             "target_store_name": target_store_name,
             "target_store_names": target_store_names,
+            "target_pending_names": target_pending_names,
             "seller_count": len(sellers),
             "customer_count": len(customers),
+            "pending_count": len(pending_users),
+            "pending_sms_targets": pending_sms_targets,
             "sms_send_count": 0,
             "read_at": None,
             "created_at": now,
@@ -819,7 +888,7 @@ async def send_notification_to_sellers(
         await collection.insert_many(documents)
         for document in documents:
             await publish_seller_notification(str(document["seller_id"]), _document_to_public(document))
-    elif customers:
+    elif customers or pending_users:
         await collection.insert_one(
             {
                 "_id": ObjectId(),
@@ -831,8 +900,11 @@ async def send_notification_to_sellers(
                 "audiences": stored_audiences,
                 "target_store_name": None,
                 "target_store_names": [],
+                "target_pending_names": target_pending_names,
                 "seller_count": 0,
                 "customer_count": len(customers),
+                "pending_count": len(pending_users),
+                "pending_sms_targets": pending_sms_targets,
                 "sms_send_count": 0,
                 "read_at": None,
                 "created_at": now,
@@ -841,7 +913,7 @@ async def send_notification_to_sellers(
         )
     await _insert_customer_notices(customers, batch_id=batch_id, title=title_clean, content=content_clean, created_at=now)
 
-    recipient_count = len(sellers) + len(customers)
+    recipient_count = len(sellers) + len(customers) + len(pending_users)
     if audience == "customers" and len(customers) == 1:
         customer_name = str(customers[0].get("full_name") or "").strip()
         sent_message = (
@@ -851,12 +923,36 @@ async def send_notification_to_sellers(
         )
     elif audience == "customers":
         sent_message = f"Aviso enviado a {recipient_count} cliente{'s' if recipient_count != 1 else ''}."
-    elif audience == "single" and len(sellers) == 1 and target_store_name and not customers:
-        sent_message = f"Aviso enviado a {target_store_name}."
-    elif customers and sellers:
+    elif audience == "pending_confirmation" and len(pending_users) == 1:
+        pending_name = _pending_display_name(pending_users[0])
+        sent_message = f"Aviso enviado a {pending_name}."
+    elif audience == "pending_confirmation":
         sent_message = (
-            f"Aviso enviado a {len(sellers)} vendedor{'es' if len(sellers) != 1 else ''}"
-            f" y {len(customers)} cliente{'s' if len(customers) != 1 else ''}."
+            f"Aviso enviado a {len(pending_users)} usuario"
+            f"{'s' if len(pending_users) != 1 else ''} pendiente"
+            f"{'s' if len(pending_users) != 1 else ''} de confirmación."
+        )
+    elif audience == "single" and len(sellers) == 1 and target_store_name and not customers and not pending_users:
+        sent_message = f"Aviso enviado a {target_store_name}."
+    elif pending_users and not sellers and not customers:
+        sent_message = (
+            f"Aviso enviado a {len(pending_users)} usuario"
+            f"{'s' if len(pending_users) != 1 else ''} pendiente"
+            f"{'s' if len(pending_users) != 1 else ''} de confirmación."
+        )
+    elif (customers or pending_users) and sellers:
+        parts = [f"{len(sellers)} vendedor{'es' if len(sellers) != 1 else ''}"]
+        if customers:
+            parts.append(f"{len(customers)} cliente{'s' if len(customers) != 1 else ''}")
+        if pending_users:
+            parts.append(
+                f"{len(pending_users)} pendiente{'s' if len(pending_users) != 1 else ''} de confirmación"
+            )
+        sent_message = f"Aviso enviado a {' y '.join(parts)}."
+    elif customers and pending_users:
+        sent_message = (
+            f"Aviso enviado a {len(customers)} cliente{'s' if len(customers) != 1 else ''}"
+            f" y {len(pending_users)} pendiente{'s' if len(pending_users) != 1 else ''} de confirmación."
         )
     else:
         sent_message = f"Aviso enviado a {len(sellers)} vendedor{'es' if len(sellers) != 1 else ''}."
@@ -875,6 +971,7 @@ async def send_notification_to_sellers(
         created_at=now,
         target_store_name=target_store_name,
         target_store_names=target_store_names,
+        target_pending_names=target_pending_names,
         sms_sent=False,
         sms_send_count=0,
         events=events,
@@ -1064,6 +1161,17 @@ async def send_broadcast_sms(batch_id: str) -> AdminNotificationSendResult:
                 name = (customer.get("full_name") or "Cliente").strip() or "Cliente"
                 sms_targets.append((phone, name))
 
+    pending_targets = first.get("pending_sms_targets") or []
+    if pending_targets:
+        seen_phones = {phone for phone, _name in sms_targets}
+        for item in pending_targets:
+            phone = str((item or {}).get("phone") or "").strip()
+            if not phone or phone in seen_phones:
+                continue
+            seen_phones.add(phone)
+            name = str((item or {}).get("name") or "Usuario").strip() or "Usuario"
+            sms_targets.append((phone, name))
+
     sms_sent, sms_error, events = await _send_aviso_sms(
         title=title_clean,
         content=content_clean,
@@ -1086,6 +1194,7 @@ async def send_broadcast_sms(batch_id: str) -> AdminNotificationSendResult:
         created_at=created_at,
         target_store_name=target_store_name,
         target_store_names=target_store_names,
+        target_pending_names=_broadcast_pending_names(first),
         sms_sent=sms_sent,
         sms_error=sms_error,
         sms_send_count=sms_send_count,
@@ -1108,10 +1217,12 @@ async def list_admin_broadcasts(limit: int = 30) -> list[AdminNotificationBroadc
                 "audiences": {"$first": "$audiences"},
                 "target_store_name": {"$first": "$target_store_name"},
                 "target_store_names": {"$first": "$target_store_names"},
+                "target_pending_names": {"$first": "$target_pending_names"},
                 "created_at": {"$first": "$created_at"},
                 "sms_send_count": {"$max": "$sms_send_count"},
                 "seller_count": {"$first": "$seller_count"},
                 "customer_count": {"$first": "$customer_count"},
+                "pending_count": {"$first": "$pending_count"},
                 "doc_count": {"$sum": 1},
             }
         },
@@ -1130,6 +1241,7 @@ async def list_admin_broadcasts(limit: int = 30) -> list[AdminNotificationBroadc
             created_at=row["created_at"],
             target_store_name=row.get("target_store_name"),
             target_store_names=_broadcast_store_names(row),
+            target_pending_names=_broadcast_pending_names(row),
             sms_send_count=int(row.get("sms_send_count") or 0),
         )
         for row in rows

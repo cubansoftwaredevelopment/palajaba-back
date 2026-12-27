@@ -48,6 +48,9 @@ async def connect_to_mongo():
     await ensure_registration_indexes()
     await ensure_registration_otp_indexes()
     await ensure_customer_indexes()
+    from app.admin.pending_confirmations import ensure_pending_confirmation_indexes
+
+    await ensure_pending_confirmation_indexes()
     await ensure_seller_contact_otp_indexes()
     await ensure_password_reset_indexes()
     await ensure_order_indexes()
@@ -145,6 +148,12 @@ def get_customer_otp_challenges_collection() -> AsyncIOMotorCollection:
     if db is None:
         raise RuntimeError("MongoDB no está conectado")
     return db["customer_otp_challenges"]
+
+
+def get_pending_confirmations_collection() -> AsyncIOMotorCollection:
+    if db is None:
+        raise RuntimeError("MongoDB no está conectado")
+    return db["pending_confirmations"]
 
 
 def get_customer_contact_otp_challenges_collection() -> AsyncIOMotorCollection:

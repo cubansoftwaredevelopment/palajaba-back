@@ -42,6 +42,16 @@ def sms_phones(sms) -> list[str]:
     return [str(call.kwargs.get("phone_e164") or "") for call in sms.await_args_list]
 
 
+async def customer_phone(customer_id: str) -> str:
+    doc = await get_customers_collection().find_one({"_id": ObjectId(customer_id)}, {"phone": 1})
+    return str((doc or {}).get("phone") or "")
+
+
+async def seller_phone(seller_id: str) -> str:
+    doc = await get_registrations_collection().find_one({"_id": ObjectId(seller_id)}, {"phone": 1})
+    return str((doc or {}).get("phone") or "")
+
+
 def customer_order(client, headers, order_id: str) -> dict:
     listed = client.get("/api/customers/me/orders?limit=50", headers=headers)
     assert listed.status_code == 200, listed.text

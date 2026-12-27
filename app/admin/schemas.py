@@ -234,3 +234,20 @@ class AdminCustomerPublic(BaseModel):
 
 class AdminCustomerAccessUpdate(BaseModel):
     purchase_revoked: bool
+
+
+class AdminPendingConfirmationPublic(BaseModel):
+    id: str
+    kind: Literal["customer", "seller"]
+    display_name: str
+    full_name: str | None = None
+    store_name: str | None = None
+    email: str
+    phone: str
+    identity_card: str | None = None
+    email_verified: bool = False
+    phone_verified: bool = False
+    payment_pending: bool = False
+    status_label: str
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
