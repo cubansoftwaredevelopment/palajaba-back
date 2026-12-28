@@ -359,6 +359,16 @@ async def _validate_local_category_id(seller_id: str, category_id: str) -> Objec
     return oid
 
 
+async def _set_categories_alphabetical_sort(seller_id: str, category_oids: list[ObjectId]) -> None:
+    unique_oids = list(dict.fromkeys(category_oids))
+    if not unique_oids:
+        return
+    await get_catalog_categories_collection().update_many(
+        {"seller_id": seller_id, "_id": {"$in": unique_oids}},
+        {"$set": {"product_sort_mode": "alphabetical", "updated_at": to_utc_naive(utc_now())}},
+    )
+
+
 async def _sync_local_category_product_count(seller_id: str, category_oid: ObjectId) -> None:
     products_col = get_catalog_products_collection()
     categories_col = get_catalog_categories_collection()
@@ -1376,6 +1386,10 @@ async def update_catalog_product(
     await _sync_local_category_product_count(seller_id, local_category_oid)
     if isinstance(previous_category_oid, ObjectId) and previous_category_oid != local_category_oid:
         await _sync_local_category_product_count(seller_id, previous_category_oid)
+        await _set_categories_alphabetical_sort(
+            seller_id,
+            [previous_category_oid, local_category_oid],
+        )
     await _refresh_seller_global_categories(seller_id)
     updated = await products.find_one({"_id": doc["_id"]})
     return document_to_product(updated, seller_doc)

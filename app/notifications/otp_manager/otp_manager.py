@@ -17,18 +17,20 @@ from app.utils.phone import can_send_sms, to_e164
 OTP_EXPIRES_IN_SECONDS = nox_provider.OTP_EXPIRES_IN_SECONDS
 
 
-async def send_otp(*, email: str | None = None, phone_e164: str | None = None) -> OtpSendResult:
-    email_value = str(email).strip() if email else None
-    if email_value and settings.otp_email_uses_nox:
-        return await nox_provider.send_otp(email=email_value)
+def _development_otp_result() -> OtpSendResult:
+    expires_at = datetime.now(timezone.utc) + timedelta(seconds=OTP_EXPIRES_IN_SECONDS)
+    return OtpSendResult(
+        hash="development-otp-bypass",
+        expires_at=expires_at.isoformat(),
+        message="Modo desarrollo: verificación OTP omitida.",
+    )
 
+
+async def send_otp(*, email: str | None = None, phone_e164: str | None = None) -> OtpSendResult:
     if settings.otp_verification_bypassed:
-        expires_at = datetime.now(timezone.utc) + timedelta(seconds=OTP_EXPIRES_IN_SECONDS)
-        return OtpSendResult(
-            hash="development-otp-bypass",
-            expires_at=expires_at.isoformat(),
-            message="Modo desarrollo: verificación OTP omitida.",
-        )
+        return _development_otp_result()
+
+    email_value = str(email).strip() if email else None
 
     phone_value = to_e164(phone_e164) if phone_e164 else ""
     sms_phone = phone_value if phone_value and can_send_sms(phone_value) else None
@@ -55,6 +57,8 @@ async def send_custom_sms(*, phone_e164: str, message: str) -> dict[str, Any]:
     phone = to_e164(phone_e164)
     if not can_send_sms(phone):
         return {"success": False, "skipped": True, "reason": "sms_not_cuba"}
+    if settings.otp_verification_bypassed:
+        return {"success": True, "skipped": True, "reason": "development"}
     return await nox_provider.send_custom_sms(phone_e164=phone, message=message)
 
 
@@ -72,6 +76,8 @@ async def send_sms_campaign(*, name: str, message: str, recipients: list[str]) -
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No hay teléfonos de Cuba (+53) para enviar el SMS del aviso.",
         )
+    if settings.otp_verification_bypassed:
+        return {"success": True, "skipped": True, "reason": "development"}
     return await nox_provider.send_sms_campaign(name=name, message=message, recipients=cuba_phones)
 
 

@@ -91,10 +91,6 @@ class Settings(BaseSettings):
     def otp_verification_bypassed(self) -> bool:
         return self.app_env == "development"
 
-    @property
-    def otp_email_uses_nox(self) -> bool:
-        return self.app_env == "development"
-
     @field_validator("access_token_expire_minutes", mode="before")
     @classmethod
     def parse_access_token_expire_minutes(cls, value: object) -> object:

@@ -114,7 +114,9 @@ def _seller_phone_e164(seller: dict[str, Any]) -> str | None:
 
 async def _deliver_contact_channel(send) -> str:
     try:
-        await send()
+        result = await send()
+        if isinstance(result, dict) and result.get("skipped"):
+            return "skipped"
         return "sent"
     except HTTPException as exc:
         logger.warning("Aviso de vencimiento por OTP falló: %s", exc.detail)
@@ -1009,11 +1011,15 @@ async def _send_aviso_sms(
     sms_error: str | None = None
     campaign_failed = False
     try:
-        await send_sms_campaign(
+        campaign = await send_sms_campaign(
             name=title,
             message=sms_body,
             recipients=phones,
         )
+        if isinstance(campaign, dict) and campaign.get("skipped"):
+            sms_error = "En development no se envían SMS."
+            events.append(AdminNotificationSendEvent(type="error", message=sms_error))
+            return False, sms_error, events
         sms_sent = True
         events.append(
             AdminNotificationSendEvent(
@@ -1046,7 +1052,17 @@ async def _send_aviso_sms(
         if index:
             await asyncio.sleep(0.7)
         try:
-            await send_custom_sms(phone_e164=phone, message=sms_body)
+            sent = await send_custom_sms(phone_e164=phone, message=sms_body)
+            if isinstance(sent, dict) and sent.get("skipped"):
+                fail_count += 1
+                last_fail = "En development no se envían SMS."
+                events.append(
+                    AdminNotificationSendEvent(
+                        type="error",
+                        message=f"SMS a {store_name} ({phone}): {last_fail}",
+                    )
+                )
+                continue
             sent_count += 1
             sms_sent = True
             events.append(

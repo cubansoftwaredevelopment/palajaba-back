@@ -1145,7 +1145,9 @@ async def send_store_customer_notice(seller_id: str, payload: StoreCustomerNotic
             if index:
                 await asyncio.sleep(0.7)
             try:
-                await send_custom_sms(phone_e164=phone, message=sms_body)
+                sent = await send_custom_sms(phone_e164=phone, message=sms_body)
+                if isinstance(sent, dict) and sent.get("skipped"):
+                    continue
                 sms_sent += 1
             except Exception:
                 continue

@@ -150,6 +150,11 @@ def _raise_campaign_http_error(response: httpx.Response) -> None:
 
 
 async def send_otp(*, email: str | None = None, phone_e164: str | None = None) -> OtpSendResult:
+    if settings.otp_verification_bypassed:
+        return OtpSendResult(
+            hash="development-otp-bypass",
+            message="Modo desarrollo: verificación OTP omitida.",
+        )
     if not _otp_configured():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -213,6 +218,8 @@ async def send_otp(*, email: str | None = None, phone_e164: str | None = None) -
 
 
 async def send_sms_campaign(*, name: str, message: str, recipients: list[str]) -> dict[str, Any]:
+    if settings.otp_verification_bypassed:
+        return {"success": True, "skipped": True, "reason": "development"}
     if not settings.otp_token_secret.strip():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -268,6 +275,8 @@ async def send_sms_campaign(*, name: str, message: str, recipients: list[str]) -
 
 
 async def send_custom_sms(*, phone_e164: str, message: str) -> dict[str, Any]:
+    if settings.otp_verification_bypassed:
+        return {"success": True, "skipped": True, "reason": "development"}
     if not settings.otp_token_secret.strip():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -317,6 +326,8 @@ async def send_custom_sms(*, phone_e164: str, message: str) -> dict[str, Any]:
 
 
 async def verify_otp(*, otp_hash: str, code: str) -> None:
+    if settings.otp_verification_bypassed:
+        return
     if not _otp_configured():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
