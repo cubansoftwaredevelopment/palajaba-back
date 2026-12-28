@@ -350,6 +350,8 @@ def document_to_seller(doc: dict[str, Any]) -> SellerPublic:
         store_banners=store_banners_from_document(doc),
         store_pages=StorePagesPublic(**store_pages_from_document(doc)),
         gestor_catalog_access=parse_gestor_catalog_access(doc.get("gestor_catalog_access")),
+        created_at=doc.get("created_at"),
+        approved_at=doc.get("approved_at"),
         updated_at=doc.get("updated_at") or doc.get("created_at"),
         section_updated_at={
             key: value

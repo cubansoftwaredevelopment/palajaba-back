@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.auth.contact_changes import (
@@ -36,15 +38,19 @@ from app.auth.profile_schemas import (
     SellerPhoneUpdate,
 )
 from app.auth import seller_profile as profile_service
+from app.utils.rate_limit import rate_limit
 
 router = APIRouter()
+_login_limit = Depends(rate_limit("seller-login", limit=10, window=timedelta(seconds=30)))
+_otp_limit = Depends(rate_limit("seller-otp", limit=8, window=timedelta(seconds=30)))
+_reset_limit = Depends(rate_limit("seller-reset", limit=8, window=timedelta(seconds=30)))
 
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 register_router = APIRouter(prefix="/api/register", tags=["register"])
 
 
 @auth_router.post("/login", response_model=SellerLoginResponse)
-async def seller_login(payload: SellerLoginRequest):
+async def seller_login(payload: SellerLoginRequest, _: None = _login_limit):
     result = await auth_service.login_seller(
         method=payload.method,
         password=payload.password,
@@ -62,7 +68,7 @@ async def seller_login(payload: SellerLoginRequest):
 
 
 @auth_router.post("/password-reset/start", response_model=PasswordResetStartResponse)
-async def start_password_reset(payload: PasswordResetStartRequest):
+async def start_password_reset(payload: PasswordResetStartRequest, _: None = _reset_limit):
     return await auth_service.start_password_reset(
         method=payload.method,
         phone=payload.phone,
@@ -71,7 +77,7 @@ async def start_password_reset(payload: PasswordResetStartRequest):
 
 
 @auth_router.post("/password-reset/otp/resend", response_model=PasswordResetStartResponse)
-async def resend_password_reset_otp(payload: PasswordResetResendRequest):
+async def resend_password_reset_otp(payload: PasswordResetResendRequest, _: None = _reset_limit):
     return await auth_service.resend_password_reset_otp(
         challenge_id=payload.challenge_id,
         channel=payload.channel,
@@ -79,7 +85,7 @@ async def resend_password_reset_otp(payload: PasswordResetResendRequest):
 
 
 @auth_router.post("/password-reset/otp/confirm", response_model=PasswordResetConfirmResponse)
-async def confirm_password_reset_otp(payload: PasswordResetConfirmRequest):
+async def confirm_password_reset_otp(payload: PasswordResetConfirmRequest, _: None = _reset_limit):
     return await auth_service.confirm_password_reset_otp(
         challenge_id=payload.challenge_id,
         email_code=payload.email_code,
@@ -88,7 +94,7 @@ async def confirm_password_reset_otp(payload: PasswordResetConfirmRequest):
 
 
 @auth_router.post("/password-reset/complete", response_model=PasswordResetCompleteResponse)
-async def complete_password_reset(payload: PasswordResetCompleteRequest):
+async def complete_password_reset(payload: PasswordResetCompleteRequest, _: None = _reset_limit):
     return await auth_service.complete_password_reset(
         challenge_id=payload.challenge_id,
         password=payload.password,
@@ -165,12 +171,12 @@ async def register_seller(_payload: RegisterRequest):
 
 
 @register_router.post("/otp/start", response_model=RegisterOtpStartResponse)
-async def start_otp(payload: RegisterRequest):
+async def start_otp(payload: RegisterRequest, _: None = _otp_limit):
     return await auth_service.start_registration_otp(payload)
 
 
 @register_router.post("/otp/resend", response_model=RegisterOtpStartResponse)
-async def resend_otp(payload: RegisterOtpResendRequest):
+async def resend_otp(payload: RegisterOtpResendRequest, _: None = _otp_limit):
     return await auth_service.resend_registration_otp(
         challenge_id=payload.challenge_id,
         channel=payload.channel,
@@ -178,7 +184,7 @@ async def resend_otp(payload: RegisterOtpResendRequest):
 
 
 @register_router.post("/otp/confirm", response_model=RegisterOtpConfirmResponse)
-async def confirm_otp(payload: RegisterOtpConfirmRequest):
+async def confirm_otp(payload: RegisterOtpConfirmRequest, _: None = _otp_limit):
     return await auth_service.confirm_registration_otp(
         challenge_id=payload.challenge_id,
         email_code=payload.email_code,

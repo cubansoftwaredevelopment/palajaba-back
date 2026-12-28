@@ -9,13 +9,16 @@ from typing import Literal
 import cloudinary
 import cloudinary.uploader
 from fastapi import HTTPException, UploadFile, status
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.config import settings
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_PIXELS = 20_000_000
 IMAGE_TOO_LARGE_MESSAGE = (
     "La foto pesa demasiado. Puedes hacerle captura de pantalla y recortarla para disminuir el peso."
 )
+IMAGE_INVALID_MESSAGE = "La imagen debe ser JPG, PNG o WebP."
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 LOCAL_UPLOADS_ROOT = Path(__file__).resolve().parents[2] / "uploads"
@@ -40,6 +43,8 @@ _EXTENSION_BY_TYPE = {
     "image/png": ".png",
     "image/webp": ".webp",
 }
+
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
 
 @dataclass(frozen=True)
@@ -78,13 +83,70 @@ def _public_id_from_url(url: str) -> str | None:
     return match.group(1)
 
 
-async def read_image_upload(file: UploadFile) -> tuple[bytes, str]:
-    if file.content_type not in ALLOWED_IMAGE_TYPES:
+def detect_image_type(content: bytes) -> str | None:
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def sanitize_image_bytes(content: bytes) -> tuple[bytes, str]:
+    detected = detect_image_type(content)
+    if detected is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="La imagen debe ser JPG, PNG o WebP.",
+            detail=IMAGE_INVALID_MESSAGE,
         )
 
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            image.load()
+            image = ImageOps.exif_transpose(image)
+            width, height = image.size
+            if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="La imagen es demasiado grande.",
+                )
+            output = io.BytesIO()
+            if detected == "image/jpeg":
+                image.convert("RGB").save(output, format="JPEG", quality=88, optimize=True)
+            elif detected == "image/png":
+                converted = image.convert("RGBA") if image.mode in {"P", "LA"} else image
+                converted.save(output, format="PNG", optimize=True)
+            else:
+                image.save(output, format="WEBP", quality=88, method=4)
+            encoded = output.getvalue()
+    except HTTPException:
+        raise
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=IMAGE_INVALID_MESSAGE,
+        ) from exc
+
+    if not encoded:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=IMAGE_INVALID_MESSAGE,
+        )
+    if len(encoded) > MAX_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=IMAGE_TOO_LARGE_MESSAGE,
+        )
+    if detect_image_type(encoded) != detected:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=IMAGE_INVALID_MESSAGE,
+        )
+    return encoded, detected
+
+
+async def read_image_upload(file: UploadFile) -> tuple[bytes, str]:
     content = await file.read()
     if not content:
         raise HTTPException(
@@ -97,7 +159,7 @@ async def read_image_upload(file: UploadFile) -> tuple[bytes, str]:
             detail=IMAGE_TOO_LARGE_MESSAGE,
         )
 
-    return content, file.content_type
+    return await asyncio.to_thread(sanitize_image_bytes, content)
 
 
 async def store_image(
@@ -122,6 +184,11 @@ def _store_image_sync(
     scope: ImageScope,
     owner_id: str,
 ) -> StoredImage:
+    if content_type not in ALLOWED_IMAGE_TYPES or detect_image_type(content) != content_type:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=IMAGE_INVALID_MESSAGE,
+        )
     if settings.cloudinary_enabled:
         return _upload_to_cloudinary(content, scope=scope, owner_id=owner_id)
 
@@ -132,6 +199,19 @@ def _store_image_sync(
 
 async def remove_image(url: str | None, *, public_id: str | None = None) -> None:
     await asyncio.to_thread(_remove_image_sync, url, public_id)
+
+
+def _contained_upload_path(url: str) -> Path | None:
+    relative = url.removeprefix("/uploads/").replace("\\", "/")
+    if not relative or relative.startswith("/") or ".." in Path(relative).parts:
+        return None
+    root = LOCAL_UPLOADS_ROOT.resolve()
+    filepath = (LOCAL_UPLOADS_ROOT / relative).resolve()
+    try:
+        filepath.relative_to(root)
+    except ValueError:
+        return None
+    return filepath
 
 
 def _remove_image_sync(url: str | None, public_id: str | None) -> None:
@@ -161,8 +241,9 @@ def _remove_image_sync(url: str | None, public_id: str | None) -> None:
         return
 
     if url.startswith("/uploads/"):
-        relative = url.removeprefix("/uploads/")
-        filepath = LOCAL_UPLOADS_ROOT / relative
+        filepath = _contained_upload_path(url)
+        if filepath is None:
+            return
         filepath.unlink(missing_ok=True)
 
 

@@ -105,6 +105,7 @@ async def connect_to_mongo():
     await get_customer_notifications_collection().create_index([("customer_id", 1), ("created_at", -1)])
     await get_customer_notifications_collection().create_index([("seller_id", 1), ("kind", 1), ("created_at", -1)])
     await ensure_idempotency_indexes()
+    await ensure_request_rate_limit_indexes()
     await ensure_exchange_rates_ready()
     ensure_uploads_dir()
 
@@ -414,6 +415,18 @@ def get_app_download_attempts_collection() -> AsyncIOMotorCollection:
     if db is None:
         raise RuntimeError("MongoDB no está conectado")
     return db["app_download_attempts"]
+
+
+async def ensure_request_rate_limit_indexes() -> None:
+    collection = get_request_rate_limits_collection()
+    await collection.create_index("user_key", unique=True)
+    await collection.create_index("expires_at", expireAfterSeconds=0)
+
+
+def get_request_rate_limits_collection() -> AsyncIOMotorCollection:
+    if db is None:
+        raise RuntimeError("MongoDB no está conectado")
+    return db["request_rate_limits"]
 
 
 def get_platform_expenses_collection() -> AsyncIOMotorCollection:

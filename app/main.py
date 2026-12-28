@@ -1,3 +1,4 @@
+import mimetypes
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -5,6 +6,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import Response as StarletteResponse
+from starlette.types import Scope
 
 from app.config import settings
 from app.database import close_mongo_connection, connect_to_mongo
@@ -48,6 +51,11 @@ from app.notifications.service import (
     start_subscription_reminder_task,
     stop_subscription_reminder_task,
 )
+
+mimetypes.add_type("image/webp", ".webp")
+mimetypes.add_type("image/jpeg", ".jpg")
+mimetypes.add_type("image/jpeg", ".jpeg")
+mimetypes.add_type("image/png", ".png")
 
 UPLOADS_ROOT = Path(__file__).resolve().parent.parent / "uploads"
 _telemetry = setup_telemetry(
@@ -131,8 +139,15 @@ app.include_router(seller_statistics_router)
 app.include_router(notifications_router)
 app.include_router(live_router)
 
+class UploadsStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> StarletteResponse:
+        response = await super().get_response(path, scope)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+
 UPLOADS_ROOT.mkdir(parents=True, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=UPLOADS_ROOT), name="uploads")
+app.mount("/uploads", UploadsStaticFiles(directory=UPLOADS_ROOT), name="uploads")
 
 
 # 1×1 PNG: rutas legacy de banners locales; evita 404 + reintentos infinitos del navegador (ceRetry).
@@ -156,12 +171,7 @@ async def legacy_catalog_banner_file(banner_id: str):
 
 @app.get("/api/health")
 async def health_check():
-    return {
-        "status": "ok",
-        "mongodb": "atlas" if settings.mongodb_url.startswith("mongodb+srv://") else "local",
-        "cloudinary": settings.cloudinary_enabled,
-        "cors_origins_count": len(settings.cors_origins_list),
-    }
+    return {"status": "ok"}
 
 
 @app.head("/api/health", include_in_schema=False)

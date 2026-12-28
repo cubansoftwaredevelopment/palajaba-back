@@ -2,12 +2,8 @@ from __future__ import annotations
 
 import math
 import re
-import uuid
-from pathlib import Path
 
 from fastapi import HTTPException, status
-
-from app.catalogs.media_storage import ALLOWED_IMAGE_TYPES, LOCAL_UPLOADS_ROOT
 
 _USERNAME_PATTERN = re.compile(r"^[a-z0-9]+(?:[_-][a-z0-9]+)*$")
 VEHICLE_TYPES = ("bicicleta", "moto", "triciclo", "auto", "camioneta", "camion")
@@ -23,22 +19,6 @@ def normalize_username(value: str) -> str:
             detail="El alias debe tener entre 2 y 32 caracteres: letras, números, guiones y guiones bajos.",
         )
     return normalized
-
-
-def save_image(content: bytes, content_type: str, owner_id: str) -> str:
-    if content_type not in ALLOWED_IMAGE_TYPES:
-        raise HTTPException(status_code=400, detail="La imagen debe ser JPG, PNG o WebP.")
-    if not content:
-        raise HTTPException(status_code=400, detail="La imagen está vacía.")
-    if len(content) > 5 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="La foto pesa demasiado.")
-    extension = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp" }[content_type]
-    dest = LOCAL_UPLOADS_ROOT / "mensajeros"
-    dest.mkdir(parents=True, exist_ok=True)
-    filename = f"{owner_id}-{uuid.uuid4().hex[:8]}{extension}"
-    path = Path(dest / filename)
-    path.write_bytes(content)
-    return f"/uploads/mensajeros/{filename}"
 
 
 def haversine_km(points: list[dict]) -> float:

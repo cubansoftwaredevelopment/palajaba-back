@@ -1,6 +1,8 @@
 import calendar
 from datetime import UTC, date, datetime
 
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, Query
 
 from app.auth.utils import require_admin
@@ -33,9 +35,11 @@ from app.statistics_admin.schemas import (
     TrafficGranularity,
 )
 from app.statistics_admin.utils import parse_inclusive_dates
+from app.utils.rate_limit import rate_limit
 
 router = APIRouter(prefix="/api/admin", tags=["statistics"])
 public_router = APIRouter(prefix="/api/marketplace", tags=["statistics"])
+_analytics_limit = Depends(rate_limit("public-analytics", limit=60, window=timedelta(seconds=30)))
 
 
 def _resolved_window(start: date | None, end: date | None):
@@ -350,11 +354,11 @@ async def stats_orders_locations(
 
 
 @public_router.post("/visits", response_model=MarketplaceVisitRecordResult)
-async def record_marketplace_visit(payload: MarketplaceVisitRequest):
+async def record_marketplace_visit(payload: MarketplaceVisitRequest, _: None = _analytics_limit):
     return await traffic_service.record_marketplace_visit(payload)
 
 
 @public_router.post("/devices/presence", response_model=DevicePresenceResult)
-async def record_device_presence(payload: DevicePresenceRequest):
+async def record_device_presence(payload: DevicePresenceRequest, _: None = _analytics_limit):
     await devices_service.record_device_presence(payload)
     return DevicePresenceResult()

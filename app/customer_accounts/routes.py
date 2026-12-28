@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
@@ -33,27 +33,31 @@ from .schema import (
     StoreSmsPurchaseRequest,
 )
 from . import store_sms_service
+from app.utils.rate_limit import rate_limit
 
 router = APIRouter(prefix="/api/customers", tags=["customers"])
+_login_limit = Depends(rate_limit("customer-login", limit=10, window=timedelta(seconds=30)))
+_otp_limit = Depends(rate_limit("customer-otp", limit=8, window=timedelta(seconds=30)))
+_reset_limit = Depends(rate_limit("customer-reset", limit=8, window=timedelta(seconds=30)))
 
 
 @router.post("/register/otp/start", response_model=CustomerOtpStartResponse)
-async def start_customer_registration(payload: CustomerRegisterRequest):
+async def start_customer_registration(payload: CustomerRegisterRequest, _: None = _otp_limit):
     return await services.start_customer_registration(payload)
 
 
 @router.post("/register/otp/resend", response_model=CustomerOtpStartResponse)
-async def resend_customer_registration(payload: CustomerOtpResendRequest):
+async def resend_customer_registration(payload: CustomerOtpResendRequest, _: None = _otp_limit):
     return await services.resend_customer_registration(payload)
 
 
 @router.post("/register/otp/confirm", response_model=CustomerLoginResponse, status_code=201)
-async def confirm_customer_registration(payload: CustomerOtpConfirmRequest):
+async def confirm_customer_registration(payload: CustomerOtpConfirmRequest, _: None = _otp_limit):
     return await services.confirm_customer_registration(payload)
 
 
 @router.post("/login", response_model=CustomerLoginResponse)
-async def customer_login(payload: CustomerLoginRequest):
+async def customer_login(payload: CustomerLoginRequest, _: None = _login_limit):
     return await services.customer_login(payload)
 
 
@@ -110,22 +114,22 @@ async def update_customer_identity_card(
 
 
 @router.post("/password-reset/start", response_model=CustomerPasswordResetStartResponse)
-async def start_customer_password_reset(payload: CustomerPasswordResetStartRequest):
+async def start_customer_password_reset(payload: CustomerPasswordResetStartRequest, _: None = _reset_limit):
     return await services.start_customer_password_reset(payload)
 
 
 @router.post("/password-reset/otp/resend", response_model=CustomerPasswordResetStartResponse)
-async def resend_customer_password_reset(payload: CustomerPasswordResetResendRequest):
+async def resend_customer_password_reset(payload: CustomerPasswordResetResendRequest, _: None = _reset_limit):
     return await services.resend_customer_password_reset(payload)
 
 
 @router.post("/password-reset/otp/confirm", response_model=CustomerPasswordResetConfirmResponse)
-async def confirm_customer_password_reset(payload: CustomerPasswordResetConfirmRequest):
+async def confirm_customer_password_reset(payload: CustomerPasswordResetConfirmRequest, _: None = _reset_limit):
     return await services.confirm_customer_password_reset(payload)
 
 
 @router.post("/password-reset/complete", response_model=CustomerPasswordResetCompleteResponse)
-async def complete_customer_password_reset(payload: CustomerPasswordResetCompleteRequest):
+async def complete_customer_password_reset(payload: CustomerPasswordResetCompleteRequest, _: None = _reset_limit):
     return await services.complete_customer_password_reset(payload)
 
 

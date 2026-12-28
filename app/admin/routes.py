@@ -1,3 +1,4 @@
+from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -38,14 +39,16 @@ from app.auth import seller_deletion as seller_deletion_service
 from app.statistics_admin.routes import router as statistics_router
 from app.subscriptions.routes import router as subscriptions_router
 from app.utils.dates import parse_subscription_end
+from app.utils.rate_limit import rate_limit
 
 router = APIRouter()
+_login_limit = Depends(rate_limit("admin-login", limit=10, window=timedelta(seconds=30)))
 panel_router = APIRouter(prefix="/api/admin", tags=["admin"])
 platform_router = APIRouter(prefix="/api/platform", tags=["platform"])
 
 
 @panel_router.post("/login", response_model=AdminLoginResponse)
-async def admin_login(payload: AdminLoginRequest):
+async def admin_login(payload: AdminLoginRequest, _: None = _login_limit):
     admin = await admin_service.authenticate_admin(payload.username.strip(), payload.password)
     if admin is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Credenciales incorrectas")

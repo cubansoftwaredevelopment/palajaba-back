@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -33,7 +34,7 @@ async def login_seller(
     else:
         doc = await collection.find_one(
             {
-                "store_name": {"$regex": f"^{store_name}$", "$options": "i"},
+                "store_name": {"$regex": f"^{re.escape(store_name or '')}$", "$options": "i"},
                 "deleted_at": None,
             }
         )
@@ -608,7 +609,7 @@ async def _find_seller(*, method: str, phone: str | None, store_name: str | None
     else:
         doc = await collection.find_one(
             {
-                "store_name": {"$regex": f"^{store_name}$", "$options": "i"},
+                "store_name": {"$regex": f"^{re.escape(store_name or '')}$", "$options": "i"},
                 "deleted_at": None,
             }
         )

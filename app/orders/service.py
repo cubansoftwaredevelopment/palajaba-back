@@ -22,7 +22,7 @@ from app.orders.schemas import (
 )
 from app.orders.utils import compute_order_products_revenue
 from app.platform_terms import platform_terms_snapshot
-from app.products.utils import bump_products_on_order_completed
+from app.products.utils import bump_products_on_order_completed, discounted_amount, public_discount_percent
 from app.auth.store_pages import (
     STORE_PAGE_TITLES,
     sanitize_store_page_content,
@@ -30,8 +30,11 @@ from app.auth.store_pages import (
     store_pages_from_document,
 )
 from app.subscriptions.service import is_subscription_active
+from app.exchange_rates.service import resolve_seller_cup_per_unit
 from app.utils.currency_conversion import VALID_CURRENCIES
 from app.utils.datetime import APP_DISPLAY_TZ, to_utc_naive, utc_now
+
+_DOLLAR_CURRENCIES = {"USD", "QUSD"}
 
 
 def _calc_subtotals(items: list[dict[str, Any]]) -> list[OrderSubtotalPublic]:
@@ -275,6 +278,111 @@ def _items_from_create_payload(items: list) -> list[dict[str, Any]]:
     ]
 
 
+def _same_payment_currency(left: str, right: str) -> bool:
+    a = str(left or "").strip().upper()
+    b = str(right or "").strip().upper()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    return a in _DOLLAR_CURRENCIES and b in _DOLLAR_CURRENCIES
+
+
+def _product_accepted_currencies(product: dict[str, Any], seller: dict[str, Any]) -> set[str]:
+    codes = {
+        str(code or "").strip().upper()
+        for code in [product.get("base_currency"), *(product.get("accepted_currencies") or [])]
+        if str(code or "").strip() and str(code or "").strip().upper() != "MLC"
+    }
+    from app.payments.qvapay import qvapay_escrow_configured
+
+    if bool(seller.get("qvapay_username")) and qvapay_escrow_configured() and ({"USD", "QUSD"} & codes):
+        codes.add("QUSD")
+    return codes
+
+
+def _convert_catalog_amount(
+    amount: float,
+    from_currency: str,
+    to_currency: str,
+    rates: dict[str, float],
+) -> float | None:
+    if _same_payment_currency(from_currency, to_currency):
+        return float(amount)
+    from_rate = rates.get(from_currency)
+    to_rate = rates.get(to_currency)
+    if not from_rate or not to_rate:
+        return None
+    converted = float(amount) * float(from_rate) / float(to_rate)
+    if to_currency == "CUP":
+        return float(round(converted))
+    return float(round(converted, 2))
+
+
+async def _price_items_from_catalog(
+    seller: dict[str, Any],
+    items: list[dict[str, Any]],
+    *,
+    require_available: bool,
+) -> list[dict[str, Any]]:
+    seller_id = str(seller["_id"])
+    product_oids: list[ObjectId] = []
+    for item in items:
+        try:
+            product_oids.append(ObjectId(str(item["product_id"])))
+        except (InvalidId, TypeError) as exc:
+            raise ValueError("Producto no válido.") from exc
+
+    products = await get_catalog_products_collection().find(
+        {"_id": {"$in": product_oids}},
+    ).to_list(length=len(product_oids))
+    docs_by_id = {str(doc["_id"]): doc for doc in products}
+    rates = resolve_seller_cup_per_unit(seller)
+    priced: list[dict[str, Any]] = []
+
+    for item in items:
+        product_id = str(item["product_id"])
+        doc = docs_by_id.get(product_id)
+        if doc is None:
+            raise ValueError("Producto no encontrado.")
+        if doc.get("seller_id") != seller_id:
+            raise ValueError("No puedes registrar productos de otra tienda.")
+        if doc.get("deleted_at") is not None:
+            raise ValueError(f"«{doc.get('name', 'Producto')}» ya no está en el catálogo.")
+        if require_available and (not doc.get("is_available", True) or doc.get("view_only")):
+            raise ValueError(f"«{doc.get('name', 'Producto')}» no está disponible para la venta.")
+
+        base_currency = str(doc.get("base_currency") or "CUP").strip().upper() or "CUP"
+        requested = str(item.get("currency") or base_currency).strip().upper() or base_currency
+        accepted = _product_accepted_currencies(doc, seller)
+        currency = requested if requested in accepted or any(_same_payment_currency(requested, code) for code in accepted) else base_currency
+        if currency == "QUSD" and "QUSD" not in accepted:
+            currency = base_currency
+
+        sale_amount = discounted_amount(
+            float(doc.get("base_price") or 0),
+            public_discount_percent(doc, seller),
+            currency=base_currency,
+        )
+        unit_price = _convert_catalog_amount(sale_amount, base_currency, currency, rates)
+        if unit_price is None:
+            currency = base_currency
+            unit_price = sale_amount
+        if unit_price <= 0:
+            raise ValueError(f"«{doc.get('name', 'Producto')}» no tiene un precio válido.")
+
+        priced.append(
+            {
+                "product_id": product_id,
+                "name": str(doc.get("name") or item.get("name") or "Producto"),
+                "quantity": int(item["quantity"]),
+                "unit_price": float(unit_price),
+                "currency": currency,
+            }
+        )
+    return priced
+
+
 def _resolve_payment_currency(
     normalized_items: list[dict[str, Any]],
     payment_currency: str | None,
@@ -447,7 +555,12 @@ async def create_order(payload: CreateOrderRequest, *, customer_id: str) -> Orde
 
     if payload.payment_method == "contact" and not seller_has_plugin(seller, "whatsapp_orders"):
         raise ValueError("Esta tienda solo acepta pagos por QvaPay.")
-    normalized_items = _normalize_items(_items_from_create_payload(payload.items))
+    priced_items = await _price_items_from_catalog(
+        seller,
+        _items_from_create_payload(payload.items),
+        require_available=True,
+    )
+    normalized_items = _normalize_items(priced_items)
     payment_currency = _resolve_payment_currency(normalized_items, payload.payment_currency)
     now = to_utc_naive(utc_now())
 
@@ -525,7 +638,12 @@ async def create_seller_manual_order(
 
     require_plugin(seller, "manual_orders")
 
-    normalized_items = _normalize_items(_items_from_create_payload(payload.items))
+    priced_items = await _price_items_from_catalog(
+        seller,
+        _items_from_create_payload(payload.items),
+        require_available=False,
+    )
+    normalized_items = _normalize_items(priced_items)
     payment_currency = _resolve_payment_currency(normalized_items, payload.payment_currency)
     stock_adjustments = await _decrement_product_stock(
         seller_id,

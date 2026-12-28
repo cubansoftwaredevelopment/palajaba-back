@@ -132,6 +132,8 @@ class SellerPublic(BaseModel):
     gestor_catalog_access: GestorCatalogAccess = Field(
         default_factory=lambda: GestorCatalogAccess(mode="selected", product_ids=[])
     )
+    created_at: UtcDateTime | None = None
+    approved_at: UtcDateTime | None = None
     updated_at: UtcDateTime | None = None
     section_updated_at: dict[str, UtcDateTime] = Field(default_factory=dict)
 

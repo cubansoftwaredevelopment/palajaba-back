@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.banners.schemas import BannerPublic
@@ -35,6 +37,9 @@ from app.marketplace.products import get_marketplace_product as load_marketplace
 from app.marketplace.search import search_products
 from app.marketplace.sellers import resolve_visible_seller_id, set_marketplace_service_fee_percent
 from app.seller_statistics import stats as seller_stats_service
+from app.utils.rate_limit import rate_limit
+
+_analytics_limit = Depends(rate_limit("public-analytics", limit=60, window=timedelta(seconds=30)))
 
 async def _load_marketplace_service_fee() -> None:
     from app.admin.service import get_platform_settings
@@ -254,6 +259,7 @@ async def record_marketplace_store_view(
     store_slug: str,
     province_id: str = Query(..., min_length=1),
     municipality_id: str = Query(..., min_length=1),
+    _: None = _analytics_limit,
 ):
     try:
         seller_id = await resolve_visible_seller_id(
@@ -426,7 +432,11 @@ async def sync_marketplace_jaba(payload: JabaSyncRequest):
 
 
 @router.post("/products/{product_id}/popularity", status_code=204)
-async def record_product_popularity(product_id: str, payload: ProductPopularityEventRequest):
+async def record_product_popularity(
+    product_id: str,
+    payload: ProductPopularityEventRequest,
+    _: None = _analytics_limit,
+):
     try:
         await popularity_service.bump_product_popularity(product_id, payload.event)
     except ValueError as exc:
