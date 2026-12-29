@@ -48,9 +48,10 @@ async def pay_courier_share(order: dict) -> None:
             description=f"Mensajería pedido {str(order['_id'])[-6:].upper()}",
             idempotency_key=f"courier-order-{order['_id']}-release",
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("No se pudo transferir la parte del mensajero %s", order["_id"])
-        raise
+        from app.payments.service import QvaPayReleaseError
+        raise QvaPayReleaseError(exc, account="courier") from exc
     now = to_utc_naive(utc_now())
     await get_mensajeria_asignaciones_collection().update_one(
         {"order_id": order["_id"], "pay_via": "qvapay", "status": {"$ne": "cancelled"}, "qvapay_transfer_id": {"$exists": False}},

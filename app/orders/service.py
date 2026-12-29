@@ -245,6 +245,7 @@ def _public_qvapay(value: dict[str, Any] | None) -> dict[str, Any] | None:
         "seller_support_reported": bool(value.get("seller_support_reported")),
         "dispute_winner": value.get("dispute_winner") if value.get("dispute_winner") in {"buyer", "seller"} else None,
         "release_status": value.get("release_status"),
+        "release_notice": value.get("release_notice") or None,
     }
 
 

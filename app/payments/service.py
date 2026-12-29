@@ -23,7 +23,7 @@ from app.database import (
 from app.live.hub import publish_seller_notification
 from app.notifications.otp_manager import send_custom_sms
 from app.notifications.schemas import SellerNotificationPublic
-from app.payments.qvapay import create_invoice, qvapay_escrow_configured, transfer_to_user, verify_qvapay_username
+from app.payments.qvapay import create_invoice, qvapay_account_missing, qvapay_escrow_configured, transfer_to_user, verify_qvapay_username
 from app.exchange_rates.service import get_cup_per_unit
 from app.catalogs.media_storage import read_image_upload, store_image
 from app.utils.dates import created_at_bounds, unread_or_recent_notices_query
@@ -523,6 +523,47 @@ async def submit_evidence(seller_id: str, order_id: str, content: dict[str, Any]
     return {"evidence": evidence, "warning": warning}
 
 
+class QvaPayReleaseError(Exception):
+    def __init__(self, cause: BaseException, *, account: str):
+        super().__init__(str(cause))
+        self.cause = cause
+        self.account = account
+
+
+async def _release_failure_message(order_code: str, *, account_missing: bool, account: str) -> str:
+    if account_missing:
+        owner = "del mensajero" if account == "courier" else "de la tienda"
+        return f"No se ha encontrado la cuenta QvaPay {owner} del pedido #{order_code}."
+    from app.admin.service import get_renewal_contact_phone
+    from app.utils.phone import phone_display
+
+    phone = await get_renewal_contact_phone()
+    shown = phone_display(phone) if phone else ""
+    if shown:
+        return f"Parece que hay un problema con nuestros proveedores, contacte a soporte al numero {shown}"
+    return "Parece que hay un problema con nuestros proveedores, contacte a soporte"
+
+
+async def _notify_release_failure(doc: dict[str, Any], *, account_missing: bool, account: str) -> None:
+    buyer_id = str(doc.get("buyer_id") or "")
+    if not buyer_id:
+        return
+    order_code = str(doc["_id"])[-6:].upper()
+    content = await _release_failure_message(order_code, account_missing=account_missing, account=account)
+    await get_orders_collection().update_one(
+        {"_id": doc["_id"]},
+        {"$set": {"qvapay.release_notice": content, "updated_at": to_utc_naive(utc_now())}},
+    )
+    await _notify_customer(
+        buyer_id,
+        str(doc["_id"]),
+        "No se pudo liberar el pago",
+        content,
+        "qvapay_release_failed",
+        sms=False,
+    )
+
+
 async def _release_funds(order_id: ObjectId) -> None:
     doc = await get_orders_collection().find_one({"_id": order_id, "payment_method": "qvapay"})
     if not doc:
@@ -543,6 +584,7 @@ async def _release_funds(order_id: ObjectId) -> None:
             {"_id": order_id, "qvapay.release_status": {"$in": ["held", "retry"]}},
             {"$set": {"qvapay.release_status": "retry", "updated_at": to_utc_naive(utc_now())}},
         )
+        await _notify_release_failure(doc, account_missing=True, account="store")
         return
     claim = await get_orders_collection().update_one(
         {"_id": order_id, "qvapay.payment_status": "paid", "qvapay.evidence.status": evidence["status"],
@@ -560,25 +602,32 @@ async def _release_funds(order_id: ObjectId) -> None:
     try:
         transaction = ""
         if amount > 0:
-            transaction = await transfer_to_user(
-                amount=amount, username=payout_username,
-                description=f"Liquidación pedido {str(order_id)[-6:].upper()}",
-                idempotency_key=f"store-order-{order_id}-release",
-            )
+            try:
+                transaction = await transfer_to_user(
+                    amount=amount, username=payout_username,
+                    description=f"Liquidación pedido {str(order_id)[-6:].upper()}",
+                    idempotency_key=f"store-order-{order_id}-release",
+                )
+            except Exception as exc:
+                raise QvaPayReleaseError(exc, account="store") from exc
         await pay_courier_share(doc)
-    except Exception:
+    except Exception as exc:
         logger.exception("No se pudo liberar QvaPay del pedido %s", order_id)
         await get_orders_collection().update_one(
             {"_id": order_id, "qvapay.release_status": "transferring"},
             {"$set": {"qvapay.release_status": "retry", "updated_at": to_utc_naive(utc_now())}},
         )
+        cause = exc.cause if isinstance(exc, QvaPayReleaseError) else exc
+        account = exc.account if isinstance(exc, QvaPayReleaseError) else "store"
+        await _notify_release_failure(doc, account_missing=qvapay_account_missing(cause), account=account)
         return
     now = to_utc_naive(utc_now())
     await get_orders_collection().update_one(
         {"_id": order_id, "qvapay.release_status": "transferring"},
         {"$set": {"qvapay.release_status": "released", "qvapay.transfer_id": transaction,
                   "status": "completed", "payment_currency": "USD", "completed_at": now,
-                  "updated_at": now, "collected_total": amount}},
+                  "updated_at": now, "collected_total": amount},
+         "$unset": {"qvapay.release_notice": ""}},
     )
     from app.products.utils import bump_products_on_order_completed
     await bump_products_on_order_completed(doc.get("items") or [])
@@ -618,11 +667,11 @@ async def customer_evidence_decision(customer_id: str, order_id: str, *, accept:
         raise HTTPException(status_code=409, detail="La evidencia ya fue respondida.")
     if accept:
         order_code = str(doc["_id"])[-6:].upper()
-        await _release_funds(doc["_id"])
         await _notify_seller(doc["seller_id"], str(doc["_id"]), "Evidencia aceptada",
                              f"El cliente aceptó la evidencia del pedido #{order_code}. Se está procesando la liberación del pago.", "qvapay_evidence_accepted")
         await _notify_customer(doc["buyer_id"], str(doc["_id"]), "Evidencia aceptada",
                                f"Registramos tu aceptación del pedido #{order_code}. Se está procesando la liberación del pago a la tienda.", "qvapay_evidence_accepted")
+        await _release_funds(doc["_id"])
         from app.live.hub import publish_seller_data_update
         await publish_seller_data_update(doc["seller_id"], "orders")
         from app.payments.disputes import close_dispute_on_acceptance
@@ -654,12 +703,6 @@ async def expire_due_evidence() -> int:
         if result.modified_count:
             await _release_funds(doc["_id"])
             count += 1
-    pending_release = orders.find({"payment_method": "qvapay", "qvapay.payment_status": "paid",
-                                   "qvapay.release_status": {"$in": ["held", "retry"]},
-                                   "qvapay.evidence.status": {"$in": ["accepted", "expired"]},
-                                   "status": {"$nin": ["completed", "cancelled"]}})
-    async for doc in pending_release:
-        await _release_funds(doc["_id"])
     # Recupera el caso de caída del proceso después de reclamar la transferencia.
     stale_transfer_before = now - timedelta(minutes=5)
     await orders.update_many(
@@ -667,9 +710,11 @@ async def expire_due_evidence() -> int:
          "qvapay.evidence.status": {"$in": ["accepted", "expired"]}, "updated_at": {"$lte": stale_transfer_before}},
         {"$set": {"qvapay.release_status": "retry", "updated_at": now}},
     )
-    stale_retry = orders.find({"payment_method": "qvapay", "qvapay.payment_status": "paid",
-                               "qvapay.release_status": "retry", "qvapay.evidence.status": {"$in": ["accepted", "expired"]}})
-    async for doc in stale_retry:
+    pending_release = orders.find({"payment_method": "qvapay", "qvapay.payment_status": "paid",
+                                   "qvapay.release_status": {"$in": ["held", "retry"]},
+                                   "qvapay.evidence.status": {"$in": ["accepted", "expired"]},
+                                   "status": {"$nin": ["completed", "cancelled"]}})
+    async for doc in pending_release:
         await _release_funds(doc["_id"])
     return count
 

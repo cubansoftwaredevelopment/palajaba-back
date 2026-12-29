@@ -69,9 +69,26 @@ async def verify_qvapay_username(username: str) -> str:
     return normalized
 
 
+class QvaPayTransferError(HTTPException):
+    def __init__(self, detail: str, *, provider_status: int | None = None, provider_code: str = ""):
+        super().__init__(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
+        self.provider_status = provider_status
+        self.provider_code = provider_code
+
+
+def qvapay_account_missing(exc: BaseException) -> bool:
+    status_code = getattr(exc, "provider_status", None)
+    code = str(getattr(exc, "provider_code", "") or "").upper()
+    if status_code == 404 or code == "NOT_FOUND":
+        return True
+    detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+    text = str(detail or "").lower()
+    return "usuario destino no encontrado" in text or "no encontramos ese usuario" in text or "cuenta no se ha encontrado" in text
+
+
 async def transfer_to_user(*, amount: float, username: str, description: str, idempotency_key: str) -> str:
     if not qvapay_escrow_configured():
-        raise HTTPException(status_code=503, detail="Las transferencias QvaPay no están configuradas.")
+        raise QvaPayTransferError("Las transferencias QvaPay no están configuradas.")
     try:
         async with httpx.AsyncClient(timeout=30) as client:
             response = await client.post(
@@ -85,17 +102,18 @@ async def transfer_to_user(*, amount: float, username: str, description: str, id
                 },
             )
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=503, detail="No pudimos liberar el pago por QvaPay.") from exc
+        raise QvaPayTransferError("No pudimos liberar el pago por QvaPay.") from exc
     try:
         payload = response.json() if response.content else {}
     except ValueError:
         payload = {}
     if response.status_code >= 400 or not isinstance(payload, dict) or payload.get("success") is False:
         message = str(payload.get("message") or payload.get("error") or "").strip() if isinstance(payload, dict) else ""
-        raise HTTPException(status_code=503, detail=message or "QvaPay rechazó la transferencia.")
+        code = str(payload.get("code") or "").strip() if isinstance(payload, dict) else ""
+        raise QvaPayTransferError(message or "QvaPay rechazó la transferencia.", provider_status=response.status_code, provider_code=code)
     transaction = str(payload.get("transaction") or "").strip()
     if not transaction:
-        raise HTTPException(status_code=503, detail="QvaPay no confirmó la transferencia.")
+        raise QvaPayTransferError("QvaPay no confirmó la transferencia.")
     return transaction
 
 

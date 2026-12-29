@@ -12,9 +12,9 @@ from bson import ObjectId
 
 from app.auth.utils import create_customer_token
 from app.config import settings
-from app.database import get_orders_collection, get_server_heartbeat_collection
+from app.database import get_customer_notifications_collection, get_orders_collection, get_server_heartbeat_collection
 from app.payments.evidence_clock import CLOCK_ID, record_server_heartbeat
-from app.payments.qvapay import QvaPayInvoice
+from app.payments.qvapay import QvaPayInvoice, QvaPayTransferError
 from app.payments.service import expire_due_evidence
 from app.utils.datetime import to_utc_naive, utc_now
 from test_e2e.payments.utils.fixtures import SECRET, cleanup, seed_order, sign_webhook
@@ -210,3 +210,55 @@ class QvaPayEscrowE2ETests(unittest.TestCase):
         self.assertEqual(final["qvapay"]["evidence"]["status"], "accepted")
         self.assertEqual(final["qvapay"]["release_status"], "released")
         self.assertEqual(final["status"], "completed")
+
+    def test_failed_release_notifies_customer_on_each_attempt(self) -> None:
+        seller = seed_seller(plan_tier="premium")
+        seeded = run_db(lambda: seed_order(seller["seller_id"], deadline=to_utc_naive(utc_now()) + timedelta(hours=2)))
+
+        async def mark_accepted() -> None:
+            await get_orders_collection().update_one(
+                {"_id": ObjectId(seeded["order_id"])},
+                {"$set": {
+                    "status": "in_transit",
+                    "qvapay.evidence.status": "accepted",
+                    "qvapay.release_status": "held",
+                    "qvapay.payout_username": "tiendae2e",
+                }},
+            )
+
+        async def notices() -> list[dict]:
+            return await get_customer_notifications_collection().find(
+                {"customer_id": ObjectId(seeded["customer_id"]), "kind": "qvapay_release_failed"},
+            ).sort("created_at", 1).to_list(length=10)
+
+        run_db(mark_accepted)
+        missing = QvaPayTransferError("Usuario destino no encontrado", provider_status=404, provider_code="NOT_FOUND")
+        with patch("app.payments.service.transfer_to_user", new_callable=AsyncMock, side_effect=missing), \
+             patch("app.payments.service.send_custom_sms", new_callable=AsyncMock), \
+             patch("app.payments.service.publish_seller_notification", new_callable=AsyncMock), \
+             patch("app.live.hub.publish_customer_notification", new_callable=AsyncMock):
+            run_db(expire_due_evidence)
+            run_db(expire_due_evidence)
+        found = run_db(notices)
+        self.assertEqual(len(found), 2)
+        self.assertIn("No se ha encontrado la cuenta QvaPay de la tienda", found[0]["content"])
+        self.assertEqual(found[0]["content"], found[1]["content"])
+
+        provider = QvaPayTransferError("Saldo insuficiente", provider_status=400, provider_code="INSUFFICIENT_BALANCE")
+        with patch("app.payments.service.transfer_to_user", new_callable=AsyncMock, side_effect=provider), \
+             patch("app.admin.service.get_renewal_contact_phone", new_callable=AsyncMock, return_value="51234567"), \
+             patch("app.payments.service.send_custom_sms", new_callable=AsyncMock), \
+             patch("app.payments.service.publish_seller_notification", new_callable=AsyncMock), \
+             patch("app.live.hub.publish_customer_notification", new_callable=AsyncMock):
+            run_db(expire_due_evidence)
+        found = run_db(notices)
+        self.assertEqual(len(found), 3)
+        self.assertEqual(
+            found[2]["content"],
+            "Parece que hay un problema con nuestros proveedores, contacte a soporte al numero +5351234567",
+        )
+        final = run_db(lambda: get_orders_collection().find_one({"_id": ObjectId(seeded["order_id"])}))
+        self.assertEqual(final["qvapay"]["release_status"], "retry")
+        self.assertEqual(final["status"], "in_transit")
+        run_db(lambda: get_customer_notifications_collection().delete_many({"customer_id": ObjectId(seeded["customer_id"])}))
+        run_db(lambda: get_orders_collection().delete_one({"_id": ObjectId(seeded["order_id"])}))
