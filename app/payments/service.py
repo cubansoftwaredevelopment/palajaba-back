@@ -538,6 +538,11 @@ async def _release_funds(order_id: ObjectId) -> None:
         seller = await get_registrations_collection().find_one({"_id": _oid(doc["seller_id"], "Tienda no encontrada.")})
         payout_username = (seller or {}).get("qvapay_username")
     if not payout_username:
+        logger.error("No hay usuario QvaPay para liberar el pedido %s", order_id)
+        await get_orders_collection().update_one(
+            {"_id": order_id, "qvapay.release_status": {"$in": ["held", "retry"]}},
+            {"$set": {"qvapay.release_status": "retry", "updated_at": to_utc_naive(utc_now())}},
+        )
         return
     claim = await get_orders_collection().update_one(
         {"_id": order_id, "qvapay.payment_status": "paid", "qvapay.evidence.status": evidence["status"],
@@ -613,13 +618,13 @@ async def customer_evidence_decision(customer_id: str, order_id: str, *, accept:
         raise HTTPException(status_code=409, detail="La evidencia ya fue respondida.")
     if accept:
         order_code = str(doc["_id"])[-6:].upper()
+        await _release_funds(doc["_id"])
         await _notify_seller(doc["seller_id"], str(doc["_id"]), "Evidencia aceptada",
                              f"El cliente aceptó la evidencia del pedido #{order_code}. Se está procesando la liberación del pago.", "qvapay_evidence_accepted")
         await _notify_customer(doc["buyer_id"], str(doc["_id"]), "Evidencia aceptada",
                                f"Registramos tu aceptación del pedido #{order_code}. Se está procesando la liberación del pago a la tienda.", "qvapay_evidence_accepted")
         from app.live.hub import publish_seller_data_update
         await publish_seller_data_update(doc["seller_id"], "orders")
-        await _release_funds(doc["_id"])
         from app.payments.disputes import close_dispute_on_acceptance
         await close_dispute_on_acceptance(str(doc["_id"]))
     else:
@@ -649,9 +654,11 @@ async def expire_due_evidence() -> int:
         if result.modified_count:
             await _release_funds(doc["_id"])
             count += 1
-    retry = orders.find({"payment_method": "qvapay", "qvapay.payment_status": "paid",
-                         "qvapay.release_status": "retry", "qvapay.evidence.status": {"$in": ["accepted", "expired"]}})
-    async for doc in retry:
+    pending_release = orders.find({"payment_method": "qvapay", "qvapay.payment_status": "paid",
+                                   "qvapay.release_status": {"$in": ["held", "retry"]},
+                                   "qvapay.evidence.status": {"$in": ["accepted", "expired"]},
+                                   "status": {"$nin": ["completed", "cancelled"]}})
+    async for doc in pending_release:
         await _release_funds(doc["_id"])
     # Recupera el caso de caída del proceso después de reclamar la transferencia.
     stale_transfer_before = now - timedelta(minutes=5)

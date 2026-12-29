@@ -185,3 +185,28 @@ class QvaPayEscrowE2ETests(unittest.TestCase):
         self.assertLess(abs(shift - gap), timedelta(seconds=2))
         self.assertEqual(rejected_shift, timedelta(0))
         self.assertEqual(second_shift, timedelta(0))
+
+    def test_accepted_evidence_left_held_is_released(self) -> None:
+        seller = seed_seller(plan_tier="premium")
+        seeded = run_db(lambda: seed_order(seller["seller_id"], deadline=to_utc_naive(utc_now()) + timedelta(hours=2)))
+
+        async def mark_accepted() -> None:
+            await get_orders_collection().update_one(
+                {"_id": ObjectId(seeded["order_id"])},
+                {"$set": {
+                    "status": "in_transit",
+                    "qvapay.evidence.status": "accepted",
+                    "qvapay.release_status": "held",
+                }},
+            )
+
+        run_db(mark_accepted)
+        with patch("app.payments.service.transfer_to_user", new_callable=AsyncMock, return_value="transfer-held") as transfer, \
+             patch("app.payments.service.send_custom_sms", new_callable=AsyncMock), \
+             patch("app.payments.service.publish_seller_notification", new_callable=AsyncMock):
+            run_db(expire_due_evidence)
+            transfer.assert_awaited_once()
+        final = run_db(lambda: get_orders_collection().find_one({"_id": ObjectId(seeded["order_id"])}))
+        self.assertEqual(final["qvapay"]["evidence"]["status"], "accepted")
+        self.assertEqual(final["qvapay"]["release_status"], "released")
+        self.assertEqual(final["status"], "completed")
