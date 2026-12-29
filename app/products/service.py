@@ -1382,7 +1382,30 @@ async def update_catalog_product(
         update_fields.update(image_fields)
 
     products = get_catalog_products_collection()
-    await products.update_one({"_id": doc["_id"]}, {"$set": update_fields})
+    try:
+        current_name = _normalize_product_name(str(doc.get("name") or ""))
+    except HTTPException:
+        current_name = str(doc.get("name") or "").strip()
+    name_changed = normalized_name != current_name
+    product_oid = doc["_id"]
+    if name_changed:
+        replacement = {**doc, **update_fields}
+        replacement.pop("_id", None)
+        replacement["deleted_at"] = None
+        replacement["created_at"] = doc.get("created_at") or now
+        inserted = await products.insert_one(replacement)
+        product_oid = inserted.inserted_id
+        await products.update_one(
+            {"_id": doc["_id"]},
+            {"$set": {
+                "deleted_at": now,
+                "updated_at": now,
+                "replaced_by": str(product_oid),
+            }},
+        )
+        await _remap_gestor_product_id(seller_id, str(doc["_id"]), str(product_oid))
+    else:
+        await products.update_one({"_id": doc["_id"]}, {"$set": update_fields})
     await _sync_local_category_product_count(seller_id, local_category_oid)
     if isinstance(previous_category_oid, ObjectId) and previous_category_oid != local_category_oid:
         await _sync_local_category_product_count(seller_id, previous_category_oid)
@@ -1391,8 +1414,30 @@ async def update_catalog_product(
             [previous_category_oid, local_category_oid],
         )
     await _refresh_seller_global_categories(seller_id)
-    updated = await products.find_one({"_id": doc["_id"]})
+    updated = await products.find_one({"_id": product_oid})
     return document_to_product(updated, seller_doc)
+
+
+async def _remap_gestor_product_id(seller_id: str, old_id: str, new_id: str) -> None:
+    from app.gestores.service import gestor_catalog_access_to_document, parse_gestor_catalog_access
+
+    try:
+        seller_oid = ObjectId(seller_id)
+    except InvalidId:
+        return
+    registrations = get_registrations_collection()
+    seller = await registrations.find_one({"_id": seller_oid}, {"gestor_catalog_access": 1})
+    if not seller:
+        return
+    access = parse_gestor_catalog_access(seller.get("gestor_catalog_access"))
+    if access.mode != "selected" or old_id not in access.product_ids:
+        return
+    remapped = [new_id if product_id == old_id else product_id for product_id in access.product_ids]
+    access = access.model_copy(update={"product_ids": remapped})
+    await registrations.update_one(
+        {"_id": seller_oid},
+        {"$set": {"gestor_catalog_access": gestor_catalog_access_to_document(access)}},
+    )
 
 
 async def delete_catalog_product(seller_id: str, product_id: str) -> None:

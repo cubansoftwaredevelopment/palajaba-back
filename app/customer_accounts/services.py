@@ -557,7 +557,7 @@ async def add_customer_favorite(product_id: str, customer_id: str):
         product_oid = ObjectId(product_id)
     except Exception as exc:
         raise HTTPException(status_code=404, detail="Producto no encontrado.") from exc
-    product = await get_catalog_products_collection().find_one({"_id": product_oid})
+    product = await get_catalog_products_collection().find_one({"_id": product_oid, "deleted_at": None})
     if product is None:
         raise HTTPException(status_code=404, detail="Producto no encontrado.")
     seller = None
@@ -631,19 +631,21 @@ async def list_customer_orders(customer_id: str, *, offset: int = 0, limit: int 
     products_by_id = {}
     if product_ids:
         products = await get_catalog_products_collection().find(
-            {"_id": {"$in": list(product_ids)}}, {"image_url": 1, "images": 1}
+            {"_id": {"$in": list(product_ids)}, "deleted_at": None},
+            {"image_url": 1, "images": 1, "image_public_id": 1, "deleted_at": 1},
         ).to_list(length=len(product_ids))
         products_by_id = {str(product["_id"]): product for product in products}
+
+    from app.orders.service import apply_order_item_catalog_state
 
     def items_with_images(doc):
         items = []
         for item in doc.get("items") or []:
             item_data = dict(item)
-            product = products_by_id.get(str(item_data.get("product_id") or ""), {})
-            images = product.get("images") or []
-            primary = next((image for image in images if isinstance(image, dict) and image.get("is_frontal") and image.get("image_url")), None)
-            any_image = next((image for image in images if isinstance(image, dict) and image.get("image_url")), None)
-            item_data["image_url"] = (primary or any_image or {}).get("image_url") or product.get("image_url") or ""
+            apply_order_item_catalog_state(
+                item_data,
+                products_by_id.get(str(item_data.get("product_id") or "")),
+            )
             items.append(item_data)
         return items
 

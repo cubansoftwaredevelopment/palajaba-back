@@ -63,6 +63,18 @@ def _image_urls_from_product(product: dict[str, Any] | None) -> list[str]:
     return urls
 
 
+def apply_order_item_catalog_state(item: dict[str, Any], product: dict[str, Any] | None) -> None:
+    if not product or product.get("deleted_at"):
+        item["product_deleted"] = True
+        item["image_urls"] = []
+        item["image_url"] = None
+        return
+    urls = _image_urls_from_product(product)
+    item["product_deleted"] = False
+    item["image_urls"] = urls
+    item["image_url"] = urls[0] if urls else None
+
+
 async def _attach_item_photos(docs: list[dict[str, Any]]) -> None:
     product_ids: list[ObjectId] = []
     seen: set[str] = set()
@@ -79,29 +91,32 @@ async def _attach_item_photos(docs: list[dict[str, Any]]) -> None:
     products_by_id: dict[str, dict[str, Any]] = {}
     if product_ids:
         products = await get_catalog_products_collection().find(
-            {"_id": {"$in": product_ids}},
-            {"image_url": 1, "images": 1, "image_public_id": 1},
+            {"_id": {"$in": product_ids}, "deleted_at": None},
+            {"image_url": 1, "images": 1, "image_public_id": 1, "deleted_at": 1},
         ).to_list(length=len(product_ids))
         products_by_id = {str(product["_id"]): product for product in products}
     for doc in docs:
         for item in doc.get("items") or []:
-            urls = _image_urls_from_product(products_by_id.get(str(item.get("product_id") or "")))
-            item["image_urls"] = urls
-            item["image_url"] = urls[0] if urls else None
+            apply_order_item_catalog_state(
+                item,
+                products_by_id.get(str(item.get("product_id") or "")),
+            )
 
 
 def _public_items(items: list[dict[str, Any]]) -> list[OrderItemPublic]:
     public = []
     for item in _normalize_items(items):
         source = next((raw for raw in items if str(raw.get("product_id")) == item["product_id"]), {})
-        urls = [str(url) for url in (source.get("image_urls") or []) if url]
-        image_url = str(source.get("image_url") or "").strip()
+        product_deleted = bool(source.get("product_deleted"))
+        urls = [] if product_deleted else [str(url) for url in (source.get("image_urls") or []) if url]
+        image_url = "" if product_deleted else str(source.get("image_url") or "").strip()
         if image_url and image_url not in urls:
             urls.insert(0, image_url)
         public.append(OrderItemPublic(
             **item,
             image_url=urls[0] if urls else None,
             image_urls=urls,
+            product_deleted=product_deleted,
         ))
     return public
 

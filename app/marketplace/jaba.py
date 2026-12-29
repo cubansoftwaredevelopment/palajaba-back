@@ -160,6 +160,9 @@ def _jaba_product_eligible(
     visible_seller_ids: set[str] | None,
     pickup_seller_ids: set[str] | None = None,
 ) -> str | None:
+    if product.get("deleted_at"):
+        return "deleted"
+
     if seller is None:
         return "store_unavailable" if visible_seller_ids is not None else "deleted"
 

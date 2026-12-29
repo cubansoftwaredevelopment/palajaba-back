@@ -198,6 +198,7 @@ class OrderItemPublic(BaseModel):
     line_total: float
     image_url: str | None = None
     image_urls: list[str] = Field(default_factory=list)
+    product_deleted: bool = False
 
 
 class OrderSubtotalPublic(BaseModel):
