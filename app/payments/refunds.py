@@ -393,10 +393,6 @@ async def refund_charged_amount_for_customer_cancel(order: dict[str, Any]) -> fl
 
 
 async def store_payout_username(order: dict[str, Any]) -> str:
-    qvapay = order.get("qvapay") if isinstance(order.get("qvapay"), dict) else {}
-    username = str(qvapay.get("payout_username") or "").strip()
-    if username:
-        return username
     try:
         seller = await get_registrations_collection().find_one(
             {"_id": ObjectId(str(order.get("seller_id") or ""))},

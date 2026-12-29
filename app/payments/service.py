@@ -380,8 +380,7 @@ async def accept_payment_request(seller_id: str, order_id: str, *, delivery_pric
         raise
     qv_update = {**quote, "request_status": "accepted", "payment_status": "awaiting_payment",
                  "invoice_url": invoice.url, "invoice_uuid": invoice.transaction_uuid,
-                 "invoice_remote_id": invoice.remote_id, "release_status": "held",
-                 "payout_username": seller["qvapay_username"]}
+                 "invoice_remote_id": invoice.remote_id, "release_status": "held"}
     if doc.get("qvapay", {}).get("buyer_username"):
         qv_update["buyer_username"] = doc["qvapay"]["buyer_username"]
     await get_orders_collection().update_one(
@@ -530,12 +529,15 @@ class QvaPayReleaseError(Exception):
         self.account = account
 
 
-async def _release_failure_message(order_code: str, *, account_missing: bool, account: str) -> str:
+async def _release_failure_message(order_code: str, *, account_missing: bool, account: str, retry_soon: bool = False) -> str:
     if account_missing:
         if account == "customer":
             return f"No se ha encontrado tu cuenta QvaPay del pedido #{order_code}."
         owner = "del mensajero" if account == "courier" else "de la tienda"
-        return f"No se ha encontrado la cuenta QvaPay {owner} del pedido #{order_code}."
+        message = f"No se ha encontrado la cuenta QvaPay {owner} del pedido #{order_code}."
+        if retry_soon:
+            return f"{message} La liberación se reintentará en 1 minuto."
+        return message
     from app.admin.service import get_renewal_contact_phone
     from app.utils.phone import phone_display
 
@@ -555,10 +557,16 @@ async def notify_transfer_failure(
     title: str,
     kind: str,
     notice_field: str,
+    retry_soon: bool = False,
 ) -> None:
     order_code = str(doc["_id"])[-6:].upper()
     try:
-        content = await _release_failure_message(order_code, account_missing=account_missing, account=account)
+        content = await _release_failure_message(
+            order_code,
+            account_missing=account_missing,
+            account=account,
+            retry_soon=retry_soon,
+        )
         await get_orders_collection().update_one(
             {"_id": doc["_id"]},
             {"$set": {f"qvapay.{notice_field}": content, "updated_at": to_utc_naive(utc_now())}},
@@ -584,6 +592,7 @@ async def _notify_release_failure(doc: dict[str, Any], *, account_missing: bool,
         title="No se pudo liberar el pago",
         kind="qvapay_release_failed",
         notice_field="release_notice",
+        retry_soon=True,
     )
 
 
@@ -610,10 +619,11 @@ async def _release_funds(order_id: ObjectId) -> None:
         return
     if qv.get("release_status") == "released":
         return
-    payout_username = qv.get("payout_username")
-    if not payout_username:
-        seller = await get_registrations_collection().find_one({"_id": _oid(doc["seller_id"], "Tienda no encontrada.")})
-        payout_username = (seller or {}).get("qvapay_username")
+    seller = await get_registrations_collection().find_one(
+        {"_id": _oid(doc["seller_id"], "Tienda no encontrada.")},
+        {"qvapay_username": 1},
+    )
+    payout_username = str((seller or {}).get("qvapay_username") or "").strip()
     if not payout_username:
         logger.error("No hay usuario QvaPay para liberar el pedido %s", order_id)
         await get_orders_collection().update_one(

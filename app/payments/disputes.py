@@ -441,8 +441,7 @@ def _money(order: dict[str, Any], *, refund: bool) -> tuple[float, str]:
         username = str(qvapay.get("buyer_username") or "").strip()
         return round(float(amount or 0), 2), username
     amount = round(float(qvapay.get("products_amount_usd") or 0) + float(qvapay.get("delivery_amount_usd") or 0), 2)
-    username = str(qvapay.get("payout_username") or "").strip()
-    return amount, username
+    return amount, ""
 
 
 def _resolution_message(order: dict[str, Any], winner: Winner, reason: str) -> str:
@@ -776,14 +775,13 @@ async def rule_dispute(
         sequence = int(qvapay.get("refund_count") or 0) + 1
         idempotency = f"store-order-{order['_id']}-refund-{sequence}"
     else:
-        amount, username = _money(order, refund=False)
+        amount, _ignored = _money(order, refund=False)
         from app.mensajeros.payout import courier_qvapay_share
+        from app.payments.refunds import store_payout_username
         cut, courier_user, _already = await courier_qvapay_share(order)
         if courier_user:
             amount = round(max(0.0, amount - cut), 2)
-        if not username:
-            seller = await get_registrations_collection().find_one({"_id": _oid(order["seller_id"], "Tienda no encontrada.")})
-            username = str((seller or {}).get("qvapay_username") or "").strip()
+        username = await store_payout_username(order)
         idempotency = f"store-order-{order['_id']}-release"
     if winner == "buyer" and not username:
         from app.payments.service import notify_customer_refund_failure

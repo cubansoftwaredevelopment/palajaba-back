@@ -12,7 +12,7 @@ from bson import ObjectId
 
 from app.auth.utils import create_customer_token
 from app.config import settings
-from app.database import get_customer_notifications_collection, get_notifications_collection, get_orders_collection, get_server_heartbeat_collection
+from app.database import get_customer_notifications_collection, get_notifications_collection, get_orders_collection, get_registrations_collection, get_server_heartbeat_collection
 from app.payments.evidence_clock import CLOCK_ID, record_server_heartbeat
 from app.payments.qvapay import QvaPayInvoice, QvaPayTransferError
 from app.payments.service import expire_due_evidence
@@ -197,7 +197,12 @@ class QvaPayEscrowE2ETests(unittest.TestCase):
                     "status": "in_transit",
                     "qvapay.evidence.status": "accepted",
                     "qvapay.release_status": "held",
+                    "qvapay.payout_username": "usuario-viejo",
                 }},
+            )
+            await get_registrations_collection().update_one(
+                {"_id": ObjectId(seeded["seller_id"])},
+                {"$set": {"qvapay_username": "tiendacorregida"}},
             )
 
         run_db(mark_accepted)
@@ -206,6 +211,7 @@ class QvaPayEscrowE2ETests(unittest.TestCase):
              patch("app.payments.service.publish_seller_notification", new_callable=AsyncMock):
             run_db(expire_due_evidence)
             transfer.assert_awaited_once()
+            self.assertEqual(transfer.await_args.kwargs["username"], "tiendacorregida")
         final = run_db(lambda: get_orders_collection().find_one({"_id": ObjectId(seeded["order_id"])}))
         self.assertEqual(final["qvapay"]["evidence"]["status"], "accepted")
         self.assertEqual(final["qvapay"]["release_status"], "released")
@@ -242,6 +248,7 @@ class QvaPayEscrowE2ETests(unittest.TestCase):
         found = run_db(notices)
         self.assertEqual(len(found), 2)
         self.assertIn("No se ha encontrado la cuenta QvaPay de la tienda", found[0]["content"])
+        self.assertIn("La liberación se reintentará en 1 minuto.", found[0]["content"])
         self.assertEqual(found[0]["content"], found[1]["content"])
 
         provider = QvaPayTransferError("Saldo insuficiente", provider_status=400, provider_code="INSUFFICIENT_BALANCE")

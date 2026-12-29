@@ -65,10 +65,8 @@ async def store_release_amount(order: dict) -> tuple[float, str]:
     usd, username, _transferred = await courier_qvapay_share(order)
     cut = usd if username else 0.0
     store_amount = round(max(0.0, total - cut), 2)
-    payout_username = str(qvapay.get("payout_username") or "").strip()
-    if not payout_username:
-        seller = await get_registrations_collection().find_one({"_id": _seller_oid(order)})
-        payout_username = str((seller or {}).get("qvapay_username") or "").strip()
+    seller = await get_registrations_collection().find_one({"_id": _seller_oid(order)}, {"qvapay_username": 1})
+    payout_username = str((seller or {}).get("qvapay_username") or "").strip()
     return store_amount, payout_username
 
 
