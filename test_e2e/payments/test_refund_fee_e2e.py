@@ -12,9 +12,10 @@ from app.auth.utils import create_customer_token
 from app.database import (
     get_customer_notifications_collection,
     get_disputes_collection,
+    get_notifications_collection,
     get_orders_collection,
 )
-from app.payments.qvapay import QvaPayInvoice
+from app.payments.qvapay import QvaPayInvoice, QvaPayTransferError
 from app.payments.service import payment_quote
 from app.utils.datetime import to_utc_naive, utc_now
 from test_e2e.payments.utils.fixtures import MARKER, cleanup, seed_order
@@ -140,6 +141,37 @@ class RefundAndFeeE2ETests(unittest.TestCase):
             self.assertEqual(held["qvapay"]["delivery_amount_usd"], 0.0)
             self.assertEqual(held["qvapay"]["fee_usd"], 8.0)
 
+    def test_failed_store_refund_notifies_the_customer(self) -> None:
+        seller = seed_seller(plan_tier="basic")
+        seeded = run_db(lambda: seed_order(seller["seller_id"]))
+        run_db(lambda: _mark_paid(seeded["order_id"]))
+        seller_headers = seller_auth_headers(seller_id=seller["seller_id"], store_name=seller["store_name"])
+        missing = QvaPayTransferError("Usuario destino no encontrado", provider_status=404, provider_code="NOT_FOUND")
+        with patch("app.payments.refunds.transfer_to_user", new_callable=AsyncMock, side_effect=missing), \
+             patch("app.payments.service.send_custom_sms", new_callable=AsyncMock), \
+             patch("app.payments.service.publish_seller_notification", new_callable=AsyncMock), \
+             patch("app.live.hub.publish_customer_notification", new_callable=AsyncMock), \
+             api_client() as client:
+            failed = client.post(
+                f"/api/auth/me/orders/{seeded['order_id']}/qvapay/refund",
+                headers=seller_headers,
+                json={
+                    "items": [{"product_id": "producto-e2e", "quantity": 1}],
+                    "refund_delivery": False,
+                    "text": "Llegó dañado",
+                    "images": [REASON_IMAGE],
+                },
+            )
+            self.assertEqual(failed.status_code, 503, failed.text)
+        notes = run_db(lambda: get_customer_notifications_collection().find(
+            {"customer_id": ObjectId(seeded["customer_id"]), "kind": "qvapay_refund_failed"},
+        ).to_list(length=5))
+        self.assertEqual(len(notes), 1)
+        self.assertIn("No se ha encontrado tu cuenta QvaPay", notes[0]["content"])
+        stored = run_db(lambda: get_orders_collection().find_one({"_id": ObjectId(seeded["order_id"])}))
+        self.assertEqual(stored["qvapay"]["release_status"], "held")
+        self.assertEqual(stored["qvapay"]["refund_notice"], notes[0]["content"])
+
     def test_empty_order_refunds_the_invoice_and_open_dispute_blocks_the_store(self) -> None:
         seller = seed_seller(plan_tier="basic")
         emptied = run_db(lambda: seed_order(seller["seller_id"]))
@@ -254,6 +286,45 @@ class RefundAndFeeE2ETests(unittest.TestCase):
             self.assertEqual(stored["qvapay"]["store_payout_usd"], 60.0)
             self.assertEqual(stored["qvapay"]["products_amount_usd"], 40.0)
             self.assertEqual(stored["qvapay"]["delivery_amount_usd"], 20.0)
+        store_notes = run_db(lambda: get_customer_notifications_collection().count_documents(
+            {"customer_id": ObjectId(seeded["customer_id"]), "kind": "qvapay_refund_failed"},
+        ))
+        self.assertEqual(store_notes, 0)
+        seller_notes = _seller_release_notes(seeded["seller_id"])
+        self.assertEqual(len(seller_notes), 1)
+        self.assertIn("Parece que hay un problema con nuestros proveedores", seller_notes[0]["content"])
+
+    def test_failed_dispute_refund_notifies_the_customer(self) -> None:
+        seller = seed_seller(plan_tier="basic")
+        seeded = run_db(lambda: seed_order(seller["seller_id"]))
+        run_db(lambda: _mark_paid(seeded["order_id"]))
+        dispute_id = run_db(lambda: _open_dispute(seeded["order_id"]))
+        missing = QvaPayTransferError("Usuario destino no encontrado", provider_status=404, provider_code="NOT_FOUND")
+        with patch("app.payments.disputes.transfer_to_user", new_callable=AsyncMock, side_effect=missing), \
+             patch("app.payments.service.send_custom_sms", new_callable=AsyncMock), \
+             patch("app.payments.service.publish_seller_notification", new_callable=AsyncMock), \
+             patch("app.live.hub.publish_customer_notification", new_callable=AsyncMock), \
+             api_client() as client:
+            ruled = client.post(
+                f"/api/admin/disputes/{dispute_id}/ruling",
+                headers=admin_auth_headers(),
+                json={"winner": "buyer", "reason": "Se devuelve el pedido completo."},
+            )
+            self.assertEqual(ruled.status_code, 503, ruled.text)
+        notes = run_db(lambda: get_customer_notifications_collection().find(
+            {"customer_id": ObjectId(seeded["customer_id"]), "kind": "qvapay_refund_failed"},
+        ).to_list(length=5))
+        self.assertEqual(len(notes), 1)
+        self.assertIn("No se ha encontrado tu cuenta QvaPay", notes[0]["content"])
+        self.assertEqual(_seller_release_notes(seeded["seller_id"]), [])
+        stored = run_db(lambda: get_orders_collection().find_one({"_id": ObjectId(seeded["order_id"])}))
+        self.assertEqual(stored["status"], "pending_confirmation")
+
+
+def _seller_release_notes(seller_id: str) -> list[dict]:
+    return run_db(lambda: get_notifications_collection().find(
+        {"seller_id": ObjectId(seller_id), "kind": "qvapay_release_failed"},
+    ).sort("created_at", 1).to_list(length=10))
 
 
 def _seller_order(client, headers, order_id: str) -> dict:

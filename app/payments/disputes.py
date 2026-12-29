@@ -631,6 +631,28 @@ async def _stored_reason(dispute_id: ObjectId, fallback: str) -> str:
     return stored or fallback
 
 
+async def _notify_store_payout_failure(order: dict[str, Any], cause: BaseException | None = None, *, account_missing: bool = False) -> None:
+    from app.payments.qvapay import qvapay_account_missing
+    from app.payments.service import QvaPayReleaseError, notify_transfer_failure
+
+    account = "store"
+    missing = account_missing
+    if isinstance(cause, QvaPayReleaseError):
+        account = cause.account
+        cause = cause.cause
+    if cause is not None and not missing:
+        missing = qvapay_account_missing(cause)
+    await notify_transfer_failure(
+        order,
+        recipient="seller",
+        account_missing=missing,
+        account=account,
+        title="No se pudo liberar el pago",
+        kind="qvapay_release_failed",
+        notice_field="release_notice",
+    )
+
+
 async def _finish_pending_store_payout(dispute_id: ObjectId, order: dict[str, Any], reason: str) -> dict[str, Any]:
     from app.payments.refunds import store_payout_username
 
@@ -649,6 +671,7 @@ async def _finish_pending_store_payout(dispute_id: ObjectId, order: dict[str, An
             "store_payout_usd": amount,
             "error": "La tienda no tiene usuario QvaPay.",
         })
+        await _notify_store_payout_failure(order, account_missing=True)
         raise HTTPException(status_code=503, detail="El comprador ya recibió la devolución. La tienda no tiene usuario QvaPay.")
     if qvapay.get("release_status") == "transferring":
         raise HTTPException(status_code=409, detail="El pago se está transfiriendo.")
@@ -666,12 +689,13 @@ async def _finish_pending_store_payout(dispute_id: ObjectId, order: dict[str, An
             description=f"Liquidación pedido {str(order['_id'])[-6:].upper()}",
             idempotency_key=f"store-order-{order['_id']}-release",
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("No se pudo completar el pago a la tienda de la disputa %s", dispute_id)
         await get_orders_collection().update_one(
             {"_id": order["_id"], "qvapay.release_status": "transferring"},
             {"$set": {"qvapay.release_status": "retry", "updated_at": to_utc_naive(utc_now())}},
         )
+        await _notify_store_payout_failure(order, exc)
         await _append_ruling(dispute_id, {
             "kind": "store_payout_retry",
             "winner": "buyer",
@@ -694,7 +718,7 @@ async def _finish_pending_store_payout(dispute_id: ObjectId, order: dict[str, An
         finished_set["qvapay.evidence.status"] = "closed"
     await get_orders_collection().update_one(
         {"_id": order["_id"]},
-        {"$set": finished_set, "$unset": {"qvapay.pending_store_payout_usd": ""}},
+        {"$set": finished_set, "$unset": {"qvapay.pending_store_payout_usd": "", "qvapay.release_notice": ""}},
     )
     await _append_ruling(dispute_id, {
         "kind": "store_payout_retry",
@@ -762,9 +786,13 @@ async def rule_dispute(
             username = str((seller or {}).get("qvapay_username") or "").strip()
         idempotency = f"store-order-{order['_id']}-release"
     if winner == "buyer" and not username:
+        from app.payments.service import notify_customer_refund_failure
+        await notify_customer_refund_failure(order, account_missing=True)
         raise HTTPException(status_code=409, detail="El comprador no tiene un usuario QvaPay.")
     courier_only = winner == "seller" and bool(courier_user) and amount <= 0
     if not courier_only and (not username or amount <= 0):
+        if winner == "seller" and not username:
+            await _notify_store_payout_failure(order, account_missing=True)
         raise HTTPException(status_code=409, detail="No hay un destino o un monto para transferir.")
 
     now = to_utc_naive(utc_now())
@@ -792,8 +820,13 @@ async def rule_dispute(
         if winner == "seller":
             from app.mensajeros.payout import pay_courier_share
             await pay_courier_share(order)
-    except Exception:
+    except Exception as exc:
         logger.exception("No se pudo transferir la disputa %s", dispute_id)
+        if winner == "buyer":
+            from app.payments.service import notify_customer_refund_failure
+            await notify_customer_refund_failure(order, exc)
+        else:
+            await _notify_store_payout_failure(order, exc)
         restore = {"qvapay.release_status": "held", "updated_at": to_utc_naive(utc_now())}
         if winner == "seller" and previous_evidence:
             restore["qvapay.evidence.status"] = previous_evidence
@@ -833,7 +866,7 @@ async def rule_dispute(
                 "completed_at": finished,
                 "updated_at": finished,
                 "collected_total": amount,
-            }},
+            }, "$unset": {"qvapay.release_notice": ""}},
         )
         from app.products.utils import bump_products_on_order_completed
         await bump_products_on_order_completed(order.get("items") or [])
@@ -877,7 +910,7 @@ async def rule_dispute(
         })
         await get_orders_collection().update_one(
             {"_id": order["_id"], "qvapay.release_status": "transferring"},
-            {"$set": buyer_update},
+            {"$set": buyer_update, "$unset": {"qvapay.refund_notice": ""}},
         )
         await _append_ruling(
             dispute["_id"],
@@ -891,7 +924,11 @@ async def rule_dispute(
     if not store_username:
         buyer_update["qvapay.release_status"] = "retry"
         buyer_update["qvapay.pending_store_payout_usd"] = store_amount
-        await get_orders_collection().update_one({"_id": order["_id"]}, {"$set": buyer_update})
+        await get_orders_collection().update_one(
+            {"_id": order["_id"]},
+            {"$set": buyer_update, "$unset": {"qvapay.refund_notice": ""}},
+        )
+        await _notify_store_payout_failure(order, account_missing=True)
         await _append_ruling(
             dispute["_id"],
             _buyer_ruling(
@@ -912,11 +949,15 @@ async def rule_dispute(
             description=f"Liquidación pedido {str(order['_id'])[-6:].upper()}",
             idempotency_key=f"store-order-{order['_id']}-release",
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("La devolución del comprador salió, pero falló el pago a la tienda %s", dispute_id)
         buyer_update["qvapay.release_status"] = "retry"
         buyer_update["qvapay.pending_store_payout_usd"] = store_amount
-        await get_orders_collection().update_one({"_id": order["_id"]}, {"$set": buyer_update})
+        await get_orders_collection().update_one(
+            {"_id": order["_id"]},
+            {"$set": buyer_update, "$unset": {"qvapay.refund_notice": ""}},
+        )
+        await _notify_store_payout_failure(order, exc)
         await _append_ruling(
             dispute["_id"],
             _buyer_ruling(
@@ -938,7 +979,7 @@ async def rule_dispute(
     })
     await get_orders_collection().update_one(
         {"_id": order["_id"]},
-        {"$set": buyer_update, "$unset": {"qvapay.pending_store_payout_usd": ""}},
+        {"$set": buyer_update, "$unset": {"qvapay.pending_store_payout_usd": "", "qvapay.refund_notice": "", "qvapay.release_notice": ""}},
     )
     await _append_ruling(
         dispute["_id"],

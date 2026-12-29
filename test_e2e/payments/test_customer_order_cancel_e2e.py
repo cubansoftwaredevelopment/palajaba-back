@@ -9,8 +9,10 @@ from bson import ObjectId
 from app.database import (
     get_mensajeria_asignaciones_collection,
     get_mensajero_notifications_collection,
+    get_customer_notifications_collection,
     get_orders_collection,
 )
+from app.payments.qvapay import QvaPayTransferError
 from test_e2e.payments.utils.customer_cancel import (
     MESSENGER_PHONE,
     cleanup_case,
@@ -88,6 +90,29 @@ class CustomerOrderCancelE2ETests(unittest.TestCase):
             self.assertEqual(stored["qvapay"]["release_status"], "refunded")
             self.assertEqual(stored["qvapay"]["invoice_amount_usd"], 0)
             self.assertEqual(stored["qvapay"]["refund_amount_usd"], 110.0)
+
+    def test_failed_cancel_refund_notifies_the_customer(self) -> None:
+        seller = seed_seller(plan_tier="basic")
+        self.addCleanup(lambda: run_db(lambda: cleanup_case(seller["seller_id"])))
+        customer_id = run_db(lambda: seed_customer())
+        order_id = run_db(lambda: seed_order(seller, customer_id, payment="qvapay", paid=True))
+        headers = customer_auth_headers(customer_id=customer_id)
+        missing = QvaPayTransferError("Usuario destino no encontrado", provider_status=404, provider_code="NOT_FOUND")
+
+        with patched_client() as (client, transfer, push, sms):
+            transfer.side_effect = missing
+            cancelled = client.post(f"/api/customers/me/orders/{order_id}/cancel", headers=headers)
+            self.assertEqual(cancelled.status_code, 503, cancelled.text)
+            push.assert_not_awaited()
+            self.assertEqual(sms.await_count, 0)
+        notes = run_db(lambda: get_customer_notifications_collection().find(
+            {"customer_id": ObjectId(customer_id), "kind": "qvapay_refund_failed"},
+        ).to_list(length=5))
+        self.assertEqual(len(notes), 1)
+        self.assertIn("No se ha encontrado tu cuenta QvaPay", notes[0]["content"])
+        stored = run_db(lambda: get_orders_collection().find_one({"_id": ObjectId(order_id)}))
+        self.assertEqual(stored["status"], "pending_confirmation")
+        self.assertEqual(stored["qvapay"]["release_status"], "held")
 
     def test_unpaid_qvapay_cancels_without_a_transfer(self) -> None:
         seller = seed_seller(plan_tier="basic")

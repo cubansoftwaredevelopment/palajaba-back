@@ -211,6 +211,8 @@ async def refund_order_for_store(
     plan = plan_adjustment(order, quantities, refund_delivery)
     username = await _buyer_username(order, qvapay)
     if not username:
+        from app.payments.service import notify_customer_refund_failure
+        await notify_customer_refund_failure(order, account_missing=True)
         raise HTTPException(status_code=409, detail="El comprador no tiene un usuario QvaPay.")
 
     sequence = int(qvapay.get("refund_count") or 0) + 1
@@ -234,12 +236,14 @@ async def refund_order_for_store(
             description=f"Devolución pedido {str(order['_id'])[-6:].upper()}",
             idempotency_key=idempotency,
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("No se pudo reembolsar el pedido %s", order_id)
         await get_orders_collection().update_one(
             {"_id": order["_id"], "qvapay.release_status": "transferring"},
             {"$set": {"qvapay.release_status": "held", "updated_at": to_utc_naive(utc_now())}},
         )
+        from app.payments.service import notify_customer_refund_failure
+        await notify_customer_refund_failure(order, exc)
         raise HTTPException(status_code=503, detail="No pudimos devolver el pago. El pedido sigue retenido.")
 
     finished = to_utc_naive(utc_now())
@@ -273,7 +277,7 @@ async def refund_order_for_store(
 
     saved = await get_orders_collection().find_one_and_update(
         {"_id": order["_id"], "qvapay.release_status": "transferring"},
-        {"$set": updates},
+        {"$set": updates, "$unset": {"qvapay.refund_notice": ""}},
         return_document=ReturnDocument.AFTER,
     )
     amount_label = f"{plan['buyer_amount_usd']:.2f}"
@@ -314,6 +318,8 @@ async def refund_charged_amount_for_customer_cancel(order: dict[str, Any]) -> fl
     plan = plan_adjustment(order, None, True)
     username = await _buyer_username(order, qvapay)
     if not username:
+        from app.payments.service import notify_customer_refund_failure
+        await notify_customer_refund_failure(order, account_missing=True)
         raise HTTPException(status_code=409, detail="No encontramos tu usuario QvaPay para la devolución.")
 
     now = to_utc_naive(utc_now())
@@ -345,12 +351,14 @@ async def refund_charged_amount_for_customer_cancel(order: dict[str, Any]) -> fl
             description=f"Devolución pedido {str(order['_id'])[-6:].upper()}",
             idempotency_key=f"store-order-{order['_id']}-customer-cancel",
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("No se pudo devolver el pedido cancelado por el cliente %s", order["_id"])
         await get_orders_collection().update_one(
             {"_id": order["_id"], "qvapay.release_status": "transferring"},
             {"$set": {"qvapay.release_status": "held", "updated_at": to_utc_naive(utc_now())}},
         )
+        from app.payments.service import notify_customer_refund_failure
+        await notify_customer_refund_failure(order, exc)
         raise HTTPException(status_code=503, detail="No pudimos devolver el pago. El pedido sigue activo.")
 
     finished = to_utc_naive(utc_now())
@@ -377,7 +385,7 @@ async def refund_charged_amount_for_customer_cancel(order: dict[str, Any]) -> fl
         updates["qvapay.evidence.status"] = "closed"
     saved = await get_orders_collection().update_one(
         {"_id": order["_id"], "qvapay.release_status": "transferring"},
-        {"$set": updates, "$unset": {"qvapay.pending_store_payout_usd": ""}},
+        {"$set": updates, "$unset": {"qvapay.pending_store_payout_usd": "", "qvapay.refund_notice": ""}},
     )
     if saved.modified_count != 1:
         raise HTTPException(status_code=409, detail="El pago ya no está retenido.")

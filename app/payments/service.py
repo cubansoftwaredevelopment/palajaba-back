@@ -232,7 +232,7 @@ async def _customer_order(customer_id: str, order_id: str) -> dict[str, Any]:
     return doc
 
 
-async def _notify_seller(seller_id: str, order_id: str, title: str, content: str, kind: str) -> None:
+async def _notify_seller(seller_id: str, order_id: str, title: str, content: str, kind: str, *, sms: bool = True) -> None:
     seller_oid, order_oid = ObjectId(str(seller_id)), ObjectId(str(order_id))
     document = {
         "_id": ObjectId(), "seller_id": seller_oid, "batch_id": f"{kind}-{order_oid}-{ObjectId()}",
@@ -253,7 +253,7 @@ async def _notify_seller(seller_id: str, order_id: str, title: str, content: str
     phone = "".join(ch for ch in str((seller or {}).get("phone") or "") if ch.isdigit())
     if phone.startswith("53") and len(phone) == 10:
         phone = phone[2:]
-    if len(phone) == 8:
+    if sms and len(phone) == 8:
         try:
             await send_custom_sms(phone_e164=phone_e164(phone), message=f"Pa' La Jaba: {content}")
         except Exception:
@@ -532,6 +532,8 @@ class QvaPayReleaseError(Exception):
 
 async def _release_failure_message(order_code: str, *, account_missing: bool, account: str) -> str:
     if account_missing:
+        if account == "customer":
+            return f"No se ha encontrado tu cuenta QvaPay del pedido #{order_code}."
         owner = "del mensajero" if account == "courier" else "de la tienda"
         return f"No se ha encontrado la cuenta QvaPay {owner} del pedido #{order_code}."
     from app.admin.service import get_renewal_contact_phone
@@ -544,23 +546,57 @@ async def _release_failure_message(order_code: str, *, account_missing: bool, ac
     return "Parece que hay un problema con nuestros proveedores, contacte a soporte"
 
 
-async def _notify_release_failure(doc: dict[str, Any], *, account_missing: bool, account: str) -> None:
-    buyer_id = str(doc.get("buyer_id") or "")
-    if not buyer_id:
-        return
+async def notify_transfer_failure(
+    doc: dict[str, Any],
+    *,
+    recipient: str,
+    account_missing: bool,
+    account: str,
+    title: str,
+    kind: str,
+    notice_field: str,
+) -> None:
     order_code = str(doc["_id"])[-6:].upper()
-    content = await _release_failure_message(order_code, account_missing=account_missing, account=account)
-    await get_orders_collection().update_one(
-        {"_id": doc["_id"]},
-        {"$set": {"qvapay.release_notice": content, "updated_at": to_utc_naive(utc_now())}},
+    try:
+        content = await _release_failure_message(order_code, account_missing=account_missing, account=account)
+        await get_orders_collection().update_one(
+            {"_id": doc["_id"]},
+            {"$set": {f"qvapay.{notice_field}": content, "updated_at": to_utc_naive(utc_now())}},
+        )
+        if recipient == "seller":
+            seller_id = str(doc.get("seller_id") or "")
+            if seller_id:
+                await _notify_seller(seller_id, str(doc["_id"]), title, content, kind, sms=False)
+            return
+        buyer_id = str(doc.get("buyer_id") or "")
+        if buyer_id:
+            await _notify_customer(buyer_id, str(doc["_id"]), title, content, kind, sms=False)
+    except Exception:
+        logger.exception("No se pudo avisar el fallo de transferencia del pedido %s", doc.get("_id"))
+
+
+async def _notify_release_failure(doc: dict[str, Any], *, account_missing: bool, account: str) -> None:
+    await notify_transfer_failure(
+        doc,
+        recipient="seller",
+        account_missing=account_missing,
+        account=account,
+        title="No se pudo liberar el pago",
+        kind="qvapay_release_failed",
+        notice_field="release_notice",
     )
-    await _notify_customer(
-        buyer_id,
-        str(doc["_id"]),
-        "No se pudo liberar el pago",
-        content,
-        "qvapay_release_failed",
-        sms=False,
+
+
+async def notify_customer_refund_failure(doc: dict[str, Any], cause: BaseException | None = None, *, account_missing: bool | None = None) -> None:
+    missing = qvapay_account_missing(cause) if account_missing is None and cause is not None else bool(account_missing)
+    await notify_transfer_failure(
+        doc,
+        recipient="customer",
+        account_missing=missing,
+        account="customer",
+        title="No se pudo enviar la devolución",
+        kind="qvapay_refund_failed",
+        notice_field="refund_notice",
     )
 
 

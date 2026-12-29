@@ -12,7 +12,7 @@ from bson import ObjectId
 
 from app.auth.utils import create_customer_token
 from app.config import settings
-from app.database import get_customer_notifications_collection, get_orders_collection, get_server_heartbeat_collection
+from app.database import get_customer_notifications_collection, get_notifications_collection, get_orders_collection, get_server_heartbeat_collection
 from app.payments.evidence_clock import CLOCK_ID, record_server_heartbeat
 from app.payments.qvapay import QvaPayInvoice, QvaPayTransferError
 from app.payments.service import expire_due_evidence
@@ -211,7 +211,7 @@ class QvaPayEscrowE2ETests(unittest.TestCase):
         self.assertEqual(final["qvapay"]["release_status"], "released")
         self.assertEqual(final["status"], "completed")
 
-    def test_failed_release_notifies_customer_on_each_attempt(self) -> None:
+    def test_failed_release_notifies_store_on_each_attempt(self) -> None:
         seller = seed_seller(plan_tier="premium")
         seeded = run_db(lambda: seed_order(seller["seller_id"], deadline=to_utc_naive(utc_now()) + timedelta(hours=2)))
 
@@ -227,8 +227,8 @@ class QvaPayEscrowE2ETests(unittest.TestCase):
             )
 
         async def notices() -> list[dict]:
-            return await get_customer_notifications_collection().find(
-                {"customer_id": ObjectId(seeded["customer_id"]), "kind": "qvapay_release_failed"},
+            return await get_notifications_collection().find(
+                {"seller_id": ObjectId(seeded["seller_id"]), "kind": "qvapay_release_failed"},
             ).sort("created_at", 1).to_list(length=10)
 
         run_db(mark_accepted)
@@ -260,5 +260,10 @@ class QvaPayEscrowE2ETests(unittest.TestCase):
         final = run_db(lambda: get_orders_collection().find_one({"_id": ObjectId(seeded["order_id"])}))
         self.assertEqual(final["qvapay"]["release_status"], "retry")
         self.assertEqual(final["status"], "in_transit")
-        run_db(lambda: get_customer_notifications_collection().delete_many({"customer_id": ObjectId(seeded["customer_id"])}))
+        customer_notes = run_db(lambda: get_customer_notifications_collection().find(
+            {"customer_id": ObjectId(seeded["customer_id"]), "kind": "qvapay_release_failed"},
+        ).to_list(length=5))
+        self.assertEqual(customer_notes, [])
+        run_db(lambda: get_notifications_collection().delete_many({"seller_id": ObjectId(seeded["seller_id"]), "kind": "qvapay_release_failed"}))
+        run_db(lambda: get_customer_notifications_collection().delete_many({"customer_id": ObjectId(seeded["customer_id"]), "kind": "qvapay_release_failed"}))
         run_db(lambda: get_orders_collection().delete_one({"_id": ObjectId(seeded["order_id"])}))
