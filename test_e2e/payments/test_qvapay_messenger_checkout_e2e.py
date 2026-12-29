@@ -237,6 +237,25 @@ class QvaPayMessengerCheckoutE2ETests(unittest.TestCase):
             self.assertEqual(verified.json()["qvapay_username"], COURIER_USER)
             self.assertEqual(verified.json()["qvapay_verified"], True)
 
+            # En un pedido QvaPay la parte del mensajero no puede pasar los 400 CUP cobrados,
+            # ni si se le paga por QvaPay ni si se le paga en otra moneda.
+            for pay_via in ("other", "qvapay"):
+                over = client.post(
+                    "/api/auth/me/mensajeros/batches",
+                    headers=seller_headers,
+                    json={
+                        "mensajero_id": messenger_id,
+                        "orders": [{
+                            "order_id": order_id,
+                            "pay_via": pay_via,
+                            "fee_amount": 500,
+                            "fee_currency": "CUP",
+                        }],
+                    },
+                )
+                self.assertEqual(over.status_code, 422, over.text)
+                self.assertIn("no puede superar lo cobrado al cliente", over.json()["detail"])
+
             # 200 CUP de los 400 del domicilio: la mitad, 0.50 USD, queda para el mensajero.
             assigned = client.post(
                 "/api/auth/me/mensajeros/batches",

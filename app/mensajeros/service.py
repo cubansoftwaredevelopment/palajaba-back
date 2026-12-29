@@ -31,9 +31,11 @@ from app.live.hub import customer_hub, hub, publish_seller_data_update
 from app.live.push import notify_device_tokens
 from app.mensajeros.devices import delete_mensajero_devices, list_device_tokens
 from app.mensajeros.analytics import local_date_in_range
+from app.exchange_rates.service import ensure_exchange_rates_ready, get_cup_per_unit, rates_are_available
 from app.mensajeros.utils import ACTIVE_ASSIGNMENT, VEHICLE_TYPES, distance_km, haversine_km, normalize_username
 from app.notifications.service import notify_seller_notice
 from app.payments.qvapay import verify_qvapay_username
+from app.utils.currency_conversion import convert_amount
 from app.utils.datetime import to_utc_naive, utc_now
 from app.utils.phone import normalize_phone_digits, phone_display, to_e164
 
@@ -496,6 +498,40 @@ def _order_brief(order: dict) -> dict:
     }
 
 
+def _same_money_currency(left: str, right: str) -> bool:
+    first = str(left or "").strip().upper()
+    second = str(right or "").strip().upper()
+    if not first or not second:
+        return False
+    if first == second:
+        return True
+    return {first, second} <= {"USD", "QUSD"}
+
+
+async def _assert_qvapay_courier_fee(order: dict, fee_amount: float, fee_currency: str) -> None:
+    """En un pedido QvaPay, el mensajero no puede cobrar más de lo que pagó el cliente."""
+    price = order.get("delivery_price")
+    if price is None:
+        raise HTTPException(status_code=409, detail="Fija el precio de la mensajería antes de asignar el pago.")
+    client_amount = round(float(price), 2)
+    delivery_currency = str(order.get("delivery_currency") or "CUP").strip().upper()
+    courier_currency = str(fee_currency or delivery_currency).strip().upper()
+    courier_amount = round(float(fee_amount), 2)
+    if courier_amount < 0:
+        raise HTTPException(status_code=422, detail="La parte del mensajero no puede ser negativa.")
+    if not _same_money_currency(courier_currency, delivery_currency):
+        await ensure_exchange_rates_ready()
+        rates = get_cup_per_unit()
+        if not rates_are_available() or not rates.get(courier_currency) or not rates.get(delivery_currency):
+            raise HTTPException(
+                status_code=503,
+                detail="No hay tasa para comparar la parte del mensajero con lo cobrado al cliente.",
+            )
+        courier_amount = round(float(convert_amount(courier_amount, courier_currency, delivery_currency)), 2)
+    if courier_amount > client_amount:
+        raise HTTPException(status_code=422, detail="La parte del mensajero no puede superar lo cobrado al cliente.")
+
+
 async def assign_batch(seller_id: str, payload) -> dict:
     await _require_mensajeros_plan(seller_id)
     messenger = await get_mensajeros_collection().find_one({
@@ -523,6 +559,8 @@ async def assign_batch(seller_id: str, payload) -> dict:
         if active:
             raise HTTPException(status_code=409, detail="Uno de los pedidos ya tiene mensajero.")
         fee_usd = None
+        if order.get("payment_method") == "qvapay":
+            await _assert_qvapay_courier_fee(order, item.fee_amount, item.fee_currency)
         if item.pay_via == "qvapay":
             if order.get("payment_method") != "qvapay":
                 raise HTTPException(status_code=409, detail="Solo un pedido pagado por QvaPay puede pagarse al mensajero por QvaPay.")
@@ -536,8 +574,6 @@ async def assign_batch(seller_id: str, payload) -> dict:
             client_amount = round(float(price), 2)
             courier_amount = round(float(item.fee_amount), 2)
             store_amount = round(client_amount - courier_amount, 2)
-            if courier_amount < 0 or courier_amount > client_amount:
-                raise HTTPException(status_code=422, detail="La parte del mensajero no puede superar lo cobrado al cliente.")
             if store_amount < 0 or store_amount > client_amount:
                 raise HTTPException(status_code=422, detail="La parte de la tienda no puede superar lo cobrado al cliente.")
             if round(store_amount + courier_amount, 2) != client_amount:
