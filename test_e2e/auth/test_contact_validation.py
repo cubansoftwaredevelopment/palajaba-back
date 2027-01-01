@@ -22,11 +22,22 @@ class ContactValidationTests(unittest.TestCase):
     def test_permanent_email_and_cuban_phone(self) -> None:
         self.assertFalse(is_disposable_email("persona@gmail.com"))
         self.assertEqual(normalize_permanent_email("Persona@Gmail.com"), "persona@gmail.com")
+        self.assertEqual(normalize_permanent_email("tienda.recon@gmail.com"), "tienda.recon@gmail.com")
         self.assertEqual(normalize_phone_digits("51234567"), "51234567")
         self.assertEqual(normalize_phone_digits("+5351234567"), "51234567")
 
     def test_disposable_email_and_invalid_phone_are_rejected(self) -> None:
-        for email in ("persona@mailinator.com", "persona@mail.yopmail.com", "persona@example.com"):
+        for email in (
+            "persona@mailinator.com",
+            "persona@mail.yopmail.com",
+            "persona@example.com",
+            "XSS1798771722640@gmail.com",
+            "reconxss1798771667945@gmail.com",
+            "recon.xss.1798771626569@gmail.com",
+            "recon_xss_1798771626569@gmail.com",
+            "recon.xss2.1798771547463@gmail.com",
+            "x1798770638978@gmail.com",
+        ):
             with self.assertRaises(ValueError) as caught:
                 normalize_permanent_email(email)
             self.assertEqual(str(caught.exception), INVALID_EMAIL_MESSAGE)
