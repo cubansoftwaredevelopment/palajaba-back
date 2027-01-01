@@ -229,6 +229,7 @@ class AdminCustomerPublic(BaseModel):
     order_count: int = 0
     purchase_revoked: bool = False
     app_downloads: list[AdminAppDownloadInfo] = Field(default_factory=list)
+    has_valid_token: bool = False
 
 
 class AdminCustomerAccessUpdate(BaseModel):
@@ -248,5 +249,6 @@ class AdminPendingConfirmationPublic(BaseModel):
     phone_verified: bool = False
     payment_pending: bool = False
     status_label: str
+    has_valid_token: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None

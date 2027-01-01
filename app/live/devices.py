@@ -40,6 +40,38 @@ async def delete_seller_device(seller_id: str, token: str) -> None:
     await collection.delete_one({"seller_id": ObjectId(seller_id), "token": token})
 
 
+async def seller_ids_with_device_token(seller_ids: list[str]) -> set[str]:
+    oids = []
+    for seller_id in seller_ids:
+        try:
+            oids.append(ObjectId(seller_id))
+        except Exception:
+            continue
+    if not oids:
+        return set()
+    docs = await get_seller_devices_collection().find(
+        {"seller_id": {"$in": oids}, "token": {"$type": "string", "$gt": ""}},
+        {"seller_id": 1},
+    ).to_list(length=None)
+    return {str(doc["seller_id"]) for doc in docs if doc.get("seller_id")}
+
+
+async def customer_ids_with_device_token(customer_ids: list[str]) -> set[str]:
+    oids = []
+    for customer_id in customer_ids:
+        try:
+            oids.append(ObjectId(customer_id))
+        except Exception:
+            continue
+    if not oids:
+        return set()
+    docs = await get_customer_devices_collection().find(
+        {"customer_id": {"$in": oids}, "token": {"$type": "string", "$gt": ""}},
+        {"customer_id": 1},
+    ).to_list(length=None)
+    return {str(doc["customer_id"]) for doc in docs if doc.get("customer_id")}
+
+
 async def list_seller_device_tokens(seller_id: str) -> list[str]:
     collection = get_seller_devices_collection()
     cursor = collection.find({"seller_id": ObjectId(seller_id)}, {"token": 1})

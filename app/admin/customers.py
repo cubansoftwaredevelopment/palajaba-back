@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from app.admin.schemas import AdminAppDownloadInfo, AdminCustomerPublic
 from app.app_releases.service import map_user_app_downloads
 from app.database import get_customers_collection, get_orders_collection
+from app.live.devices import customer_ids_with_device_token
 
 
 def _customer_id(customer_id: str) -> ObjectId:
@@ -30,6 +31,7 @@ def _public(
     doc: dict,
     order_count: int,
     app_downloads: list[AdminAppDownloadInfo] | None = None,
+    has_valid_token: bool = False,
 ) -> AdminCustomerPublic:
     created_at = doc.get("created_at")
     return AdminCustomerPublic(
@@ -43,6 +45,7 @@ def _public(
         order_count=order_count,
         purchase_revoked=bool(doc.get("purchase_revoked")),
         app_downloads=list(app_downloads or []),
+        has_valid_token=has_valid_token,
     )
 
 

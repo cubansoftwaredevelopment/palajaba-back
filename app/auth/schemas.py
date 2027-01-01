@@ -406,6 +406,7 @@ class RegistrationPublic(BaseModel):
     trip_count: int = 0
     app_downloads: list[RegistrationAppDownload] = Field(default_factory=list)
     plan_upgrade: PlanUpgradePublic | None = None
+    has_valid_token: bool = False
 
 
 class RegistrationDeleteResult(BaseModel):

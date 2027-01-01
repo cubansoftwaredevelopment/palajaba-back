@@ -100,6 +100,7 @@ def document_to_public(
     trip_count: int = 0,
     app_downloads: list | None = None,
     plan_upgrade: dict[str, Any] | None = None,
+    has_valid_token: bool = False,
 ) -> RegistrationPublic:
     counts = product_counts or {}
     notes = marketplace_visibility_notes
@@ -165,6 +166,7 @@ def document_to_public(
         trip_count=trip_count,
         app_downloads=list(app_downloads or []),
         plan_upgrade=plan_upgrade,
+        has_valid_token=has_valid_token,
     )
 
 
@@ -187,7 +189,9 @@ async def _registrations_to_public(documents: list[dict[str, Any]]) -> list[Regi
     trips_by_seller = await aggregate_completed_trips_by_seller(seller_ids)
     downloads_by_seller = await map_user_app_downloads(user_type="seller", user_ids=seller_ids)
     from app.payments.subscription_service import latest_plan_upgrades_by_seller
+    from app.live.devices import seller_ids_with_device_token
     upgrades_by_seller = await latest_plan_upgrades_by_seller(seller_ids)
+    token_seller_ids = await seller_ids_with_device_token(seller_ids)
     return [
         document_to_public(
             doc,
@@ -209,6 +213,7 @@ async def _registrations_to_public(documents: list[dict[str, Any]]) -> list[Regi
                 for item in downloads_by_seller.get(str(doc["_id"]), [])
             ],
             plan_upgrade=upgrades_by_seller.get(str(doc["_id"])),
+            has_valid_token=str(doc["_id"]) in token_seller_ids,
         )
         for doc in documents
     ]
@@ -233,7 +238,9 @@ async def _registration_to_public(doc: dict[str, Any]) -> RegistrationPublic:
     trips_by_seller = await aggregate_completed_trips_by_seller([seller_id])
     downloads_by_seller = await map_user_app_downloads(user_type="seller", user_ids=[seller_id])
     from app.payments.subscription_service import latest_plan_upgrades_by_seller
+    from app.live.devices import seller_ids_with_device_token
     upgrades_by_seller = await latest_plan_upgrades_by_seller([seller_id])
+    token_seller_ids = await seller_ids_with_device_token([seller_id])
     counts = counts_by_seller.get(seller_id)
     return document_to_public(
         doc,
@@ -251,7 +258,8 @@ async def _registration_to_public(doc: dict[str, Any]) -> RegistrationPublic:
             RegistrationAppDownload(platform=item["platform"], version=item["version"])
             for item in downloads_by_seller.get(seller_id, [])
         ],
-        plan_upgrade=upgrades_by_seller.get(seller_id),
+            plan_upgrade=upgrades_by_seller.get(seller_id),
+            has_valid_token=seller_id in token_seller_ids,
     )
 
 
