@@ -8,6 +8,7 @@ from app.utils.datetime import UtcDateTime
 from app.utils.phone import normalize_phone_digits
 
 GestorCatalogAccessMode = Literal["all", "selected"]
+GestorMarginMode = Literal["fixed", "percent"]
 
 
 class GestorCatalogAccess(BaseModel):
@@ -39,6 +40,8 @@ class GestorCatalogAccess(BaseModel):
 class GestorSelectedProduct(BaseModel):
     product_id: str = Field(..., min_length=1, max_length=64)
     margin_amount: float = Field(..., ge=0)
+    margin_mode: GestorMarginMode = "fixed"
+    margin_percent: float | None = Field(default=None, ge=0)
 
     @field_validator("product_id")
     @classmethod
@@ -47,6 +50,19 @@ class GestorSelectedProduct(BaseModel):
         if not stripped:
             raise ValueError("El producto es obligatorio.")
         return stripped
+
+    @field_validator("margin_mode", mode="before")
+    @classmethod
+    def normalize_margin_mode(cls, value: object) -> str:
+        return "percent" if str(value or "").strip().lower() == "percent" else "fixed"
+
+    @model_validator(mode="after")
+    def clear_percent_when_fixed(self):
+        if self.margin_mode != "percent":
+            self.margin_percent = None
+        elif self.margin_percent is None:
+            self.margin_percent = 0.0
+        return self
 
 
 class GestorPublic(BaseModel):
@@ -224,5 +240,12 @@ class GestorAllowedProductPublic(BaseModel):
     base_currency: str
     is_available: bool = True
     margin_amount: float | None = None
+    margin_mode: GestorMarginMode = "fixed"
+    margin_percent: float | None = None
     display_price: float | None = None
     selected: bool = False
+    category_id: str = ""
+    category_name: str = ""
+    category_sort_order: int = 0
+    discount_percent: int | None = None
+    sale_price: float | None = None
