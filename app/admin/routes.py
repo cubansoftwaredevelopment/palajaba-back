@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from fastapi.responses import Response
 
 from app.admin.customers import list_admin_customers, set_customer_purchase_access
-from app.admin.pending_confirmations import list_pending_confirmations
+from app.admin.pending_confirmations import delete_pending_confirmation_token, list_pending_confirmations
 from app.admin.schemas import (
     AdminCustomerAccessUpdate,
     AdminCustomerPublic,
@@ -68,6 +68,11 @@ async def update_customer_access(customer_id: str, payload: AdminCustomerAccessU
 @panel_router.get("/pending-confirmations", response_model=list[AdminPendingConfirmationPublic])
 async def list_pending_confirmation_users(_: dict = Depends(require_admin)):
     return await list_pending_confirmations()
+
+
+@panel_router.delete("/pending-confirmations/{pending_id}/token", response_model=AdminPendingConfirmationPublic)
+async def delete_pending_confirmation_user_token(pending_id: str, _: dict = Depends(require_admin)):
+    return await delete_pending_confirmation_token(pending_id)
 
 
 @panel_router.get("/registrations", response_model=list[RegistrationPublic])

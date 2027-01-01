@@ -133,6 +133,7 @@ async def remember_invalid_signup_validation(request, exc: RequestValidationErro
                 full_name=str(body.get("full_name") or "") or None,
                 store_name=str(body.get("store_name") or "") or None,
                 identity_card=str(body.get("identity_card") or "") or None,
+                device_id=str(body.get("device_id") or "") or None,
             )
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(exc.errors())})
 

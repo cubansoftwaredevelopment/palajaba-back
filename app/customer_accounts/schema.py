@@ -25,6 +25,19 @@ class CustomerRegisterRequest(BaseModel):
     identity_card: str
     password: str = Field(..., min_length=6, max_length=128)
     accepted_terms: bool = False
+    device_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator("device_id")
+    @classmethod
+    def normalize_device_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        if len(stripped) < 8:
+            return None
+        return stripped
 
     @field_validator("full_name")
     @classmethod

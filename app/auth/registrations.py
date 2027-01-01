@@ -258,8 +258,8 @@ async def _registration_to_public(doc: dict[str, Any]) -> RegistrationPublic:
             RegistrationAppDownload(platform=item["platform"], version=item["version"])
             for item in downloads_by_seller.get(seller_id, [])
         ],
-            plan_upgrade=upgrades_by_seller.get(seller_id),
-            has_valid_token=seller_id in token_seller_ids,
+        plan_upgrade=upgrades_by_seller.get(seller_id),
+        has_valid_token=seller_id in token_seller_ids,
     )
 
 

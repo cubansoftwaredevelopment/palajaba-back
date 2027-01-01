@@ -246,9 +246,12 @@ async def start_registration_otp(payload: RegisterRequest) -> RegisterOtpStartRe
                 "discount_code": payload.discount_code,
                 "qvapay_purchase_id": payload.qvapay_purchase_id,
                 "custom_payment_method": (custom_purchase or {}).get("payment_method"),
+                **({"device_id": payload.device_id} if payload.device_id else {}),
             }},
         )
         existing["store_name"] = payload.store_name
+        if payload.device_id:
+            existing["device_id"] = payload.device_id
         await remember_pending_from_seller_challenge(existing)
         return RegisterOtpStartResponse(
             challenge_id=str(existing["_id"]),
@@ -302,6 +305,7 @@ async def start_registration_otp(payload: RegisterRequest) -> RegisterOtpStartRe
         "phone_expires_at": phone_expires_at,
         "created_at": now,
         "expires_at": now + timedelta(seconds=CHALLENGE_TTL_SECONDS),
+        **({"device_id": payload.device_id} if payload.device_id else {}),
     }
     result = await collection.insert_one(document)
     document["_id"] = result.inserted_id

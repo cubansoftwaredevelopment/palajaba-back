@@ -251,6 +251,19 @@ class RegisterRequest(BaseModel):
     qvapay_purchase_id: str | None = Field(default=None, max_length=40)
     kind: RegisterKind = "paid"
     accepted_terms: bool = False
+    device_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator("device_id")
+    @classmethod
+    def normalize_device_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        if len(stripped) < 8:
+            return None
+        return stripped
 
     @field_validator("transfer_id")
     @classmethod

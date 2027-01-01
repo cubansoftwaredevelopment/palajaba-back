@@ -116,11 +116,13 @@ async def start_customer_registration(payload: CustomerRegisterRequest) -> Custo
                 "identity_card": payload.identity_card,
                 "password_hash": hash_password(payload.password),
                 **accepted,
+                **({"device_id": payload.device_id} if payload.device_id else {}),
             }},
         )
         existing.update({
             "full_name": payload.full_name,
             "identity_card": payload.identity_card,
+            **({"device_id": payload.device_id} if payload.device_id else {}),
         })
         await remember_pending_from_customer_challenge(existing)
         return CustomerOtpStartResponse(
@@ -167,6 +169,7 @@ async def start_customer_registration(payload: CustomerRegisterRequest) -> Custo
         "phone_expires_at": phone_expires_at,
         "created_at": now,
         "expires_at": now + timedelta(seconds=OTP_EXPIRES_IN_SECONDS),
+        **({"device_id": payload.device_id} if payload.device_id else {}),
     }
     result = await get_customer_otp_challenges_collection().insert_one(document)
     document["_id"] = result.inserted_id

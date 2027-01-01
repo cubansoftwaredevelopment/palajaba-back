@@ -68,6 +68,7 @@ async def list_admin_customers() -> list[AdminCustomerPublic]:
     docs.sort(key=lambda doc: doc.get("created_at") or datetime.min, reverse=True)
     customer_ids = [str(doc["_id"]) for doc in docs]
     downloads_by_user = await map_user_app_downloads(user_type="customer", user_ids=customer_ids)
+    token_customer_ids = await customer_ids_with_device_token(customer_ids)
     return [
         _public(
             doc,
@@ -76,6 +77,7 @@ async def list_admin_customers() -> list[AdminCustomerPublic]:
                 AdminAppDownloadInfo(platform=item["platform"], version=item["version"])
                 for item in downloads_by_user.get(str(doc["_id"]), [])
             ],
+            has_valid_token=str(doc["_id"]) in token_customer_ids,
         )
         for doc in docs
     ]
@@ -92,6 +94,7 @@ async def set_customer_purchase_access(customer_id: str, *, purchase_revoked: bo
     doc = await get_customers_collection().find_one({"_id": oid})
     order_count = await get_orders_collection().count_documents({"buyer_id": str(oid)})
     downloads = await map_user_app_downloads(user_type="customer", user_ids=[str(oid)])
+    token_customer_ids = await customer_ids_with_device_token([str(oid)])
     return _public(
         doc,
         order_count,
@@ -99,4 +102,5 @@ async def set_customer_purchase_access(customer_id: str, *, purchase_revoked: bo
             AdminAppDownloadInfo(platform=item["platform"], version=item["version"])
             for item in downloads.get(str(oid), [])
         ],
+        has_valid_token=str(oid) in token_customer_ids,
     )

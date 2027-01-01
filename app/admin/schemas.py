@@ -250,5 +250,6 @@ class AdminPendingConfirmationPublic(BaseModel):
     payment_pending: bool = False
     status_label: str
     has_valid_token: bool = False
+    last_access_at: datetime | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
