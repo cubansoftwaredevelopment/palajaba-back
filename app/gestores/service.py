@@ -12,6 +12,7 @@ from pymongo import ASCENDING
 from pymongo.errors import DuplicateKeyError
 
 from app.database import (
+    get_catalog_categories_collection,
     get_catalog_products_collection,
     get_gestores_collection,
     get_registrations_collection,
@@ -46,6 +47,7 @@ from app.subscriptions.utils import (
     checkout_after_deactivate,
     resolve_gestor_keep_on_plan_change,
 )
+from app.products.utils import discounted_amount, public_discount_percent
 from app.utils.datetime import to_utc_naive, utc_now
 from app.utils.phone import phone_display
 from app.auth.store_pages import STORE_PAGE_SLUGS
@@ -102,10 +104,35 @@ def product_is_allowed_for_gestores(access: GestorCatalogAccess, product_id: str
 
 
 def compute_gestor_display_price(base_price: float, margin_amount: float) -> float:
-    """Precio público = precio base del negocio + margen del gestor (misma moneda)."""
+    """Precio público = precio de venta de la tienda (con descuento) + margen del gestor."""
     base = max(0.0, float(base_price))
     margin = max(0.0, float(margin_amount))
     return round(base + margin, 2)
+
+
+def gestor_store_sale_price(doc: dict[str, Any], seller: dict[str, Any] | None) -> tuple[int | None, float]:
+    base_price = float(doc.get("base_price") or 0)
+    currency = str(doc.get("base_currency") or "CUP")
+    discount = public_discount_percent(doc, seller)
+    sale = discounted_amount(base_price, discount, currency=currency)
+    return discount, sale
+
+
+def normalize_gestor_margin_mode(value: Any) -> str:
+    return "percent" if str(value or "").strip().lower() == "percent" else "fixed"
+
+
+def compute_gestor_margin_amount(
+    base_price: float,
+    *,
+    margin_mode: str,
+    margin_amount: float,
+    margin_percent: float | None,
+) -> float:
+    if normalize_gestor_margin_mode(margin_mode) == "percent":
+        percent = max(0.0, float(margin_percent or 0))
+        return round(max(0.0, float(base_price)) * percent / 100.0, 2)
+    return round(max(0.0, float(margin_amount or 0)), 2)
 
 
 def parse_selected_products(raw: Any) -> list[GestorSelectedProduct]:
@@ -125,16 +152,39 @@ def parse_selected_products(raw: Any) -> list[GestorSelectedProduct]:
             margin = 0.0
         if margin < 0:
             margin = 0.0
+        mode = normalize_gestor_margin_mode(item.get("margin_mode"))
+        percent: float | None = None
+        if mode == "percent":
+            try:
+                percent = float(item.get("margin_percent", 0) or 0)
+            except (TypeError, ValueError):
+                percent = 0.0
+            if percent < 0:
+                percent = 0.0
         seen.add(product_id)
-        products.append(GestorSelectedProduct(product_id=product_id, margin_amount=margin))
+        products.append(
+            GestorSelectedProduct(
+                product_id=product_id,
+                margin_amount=margin,
+                margin_mode=mode,
+                margin_percent=percent,
+            )
+        )
     return products
 
 
 def selected_products_to_document(products: list[GestorSelectedProduct]) -> list[dict[str, Any]]:
-    return [
-        {"product_id": item.product_id, "margin_amount": float(item.margin_amount)}
-        for item in products
-    ]
+    documents: list[dict[str, Any]] = []
+    for item in products:
+        payload: dict[str, Any] = {
+            "product_id": item.product_id,
+            "margin_amount": float(item.margin_amount),
+            "margin_mode": normalize_gestor_margin_mode(item.margin_mode),
+        }
+        if payload["margin_mode"] == "percent":
+            payload["margin_percent"] = float(item.margin_percent or 0)
+        documents.append(payload)
+    return documents
 
 
 def build_gestor_document(*, seller_id: ObjectId | str, username: str) -> dict[str, Any]:
@@ -734,11 +784,91 @@ async def _list_seller_product_docs(seller_id: str) -> list[dict[str, Any]]:
     )
 
 
+async def _seller_local_category_map(seller_id: str) -> dict[str, dict[str, Any]]:
+    seller_oid = _seller_oid(seller_id)
+    seller_id_str = str(seller_oid)
+    docs = (
+        await get_catalog_categories_collection()
+        .find({"seller_id": {"$in": [seller_id_str, seller_oid]}})
+        .sort([("sort_order", ASCENDING), ("name", ASCENDING)])
+        .to_list(length=None)
+    )
+    return {str(doc["_id"]): doc for doc in docs}
+
+
+def _product_category_fields(
+    doc: dict[str, Any],
+    category_map: dict[str, dict[str, Any]],
+) -> tuple[str, str, int]:
+    category_id = str(doc.get("category_id") or "")
+    category = category_map.get(category_id)
+    if not category:
+        return "", "Sin categoría", 10_000
+    try:
+        sort_order = int(category.get("sort_order") or 0)
+    except (TypeError, ValueError):
+        sort_order = 0
+    return category_id, str(category.get("name") or "Sin categoría"), sort_order
+
+
+def _allowed_product_public(
+    doc: dict[str, Any],
+    *,
+    category_map: dict[str, dict[str, Any]],
+    seller: dict[str, Any] | None,
+    selected: bool,
+    margin_amount: float | None = None,
+    margin_mode: str = "fixed",
+    margin_percent: float | None = None,
+) -> GestorAllowedProductPublic:
+    product_id = str(doc["_id"])
+    base_price = float(doc.get("base_price") or 0)
+    discount_percent, sale_price = gestor_store_sale_price(doc, seller)
+    category_id, category_name, category_sort_order = _product_category_fields(doc, category_map)
+    has_margin = margin_amount is not None
+    resolved_mode = normalize_gestor_margin_mode(margin_mode) if has_margin else "fixed"
+    resolved_amount = (
+        compute_gestor_margin_amount(
+            sale_price,
+            margin_mode=resolved_mode,
+            margin_amount=float(margin_amount or 0),
+            margin_percent=margin_percent,
+        )
+        if has_margin
+        else None
+    )
+    return GestorAllowedProductPublic(
+        product_id=product_id,
+        name=doc.get("name") or "Producto",
+        image_url=doc.get("image_url") or "",
+        base_price=base_price,
+        base_currency=str(doc.get("base_currency") or "CUP"),
+        is_available=bool(doc.get("is_available", True)),
+        margin_amount=resolved_amount,
+        margin_mode=resolved_mode,
+        margin_percent=(
+            float(margin_percent or 0) if has_margin and resolved_mode == "percent" else None
+        ),
+        display_price=(
+            compute_gestor_display_price(sale_price, resolved_amount)
+            if resolved_amount is not None
+            else None
+        ),
+        selected=selected,
+        category_id=category_id,
+        category_name=category_name,
+        category_sort_order=category_sort_order,
+        discount_percent=discount_percent,
+        sale_price=sale_price,
+    )
+
+
 async def list_allowed_products_for_seller_network(seller_id: str) -> list[GestorAllowedProductPublic]:
     """Productos del catálogo del negocio con flag de si están en la red de gestores."""
-    await require_seller_gestores_enabled(seller_id)
+    seller = await require_seller_gestores_enabled(seller_id)
     access = await get_seller_gestor_catalog_access(seller_id)
     products = await _list_seller_product_docs(seller_id)
+    category_map = await _seller_local_category_map(seller_id)
     result: list[GestorAllowedProductPublic] = []
     for doc in products:
         product_id = str(doc["_id"])
@@ -747,13 +877,10 @@ async def list_allowed_products_for_seller_network(seller_id: str) -> list[Gesto
             # En modo selected, el panel del negocio necesita ver todos para marcar checkboxes
             pass
         result.append(
-            GestorAllowedProductPublic(
-                product_id=product_id,
-                name=doc.get("name") or "Producto",
-                image_url=doc.get("image_url") or "",
-                base_price=float(doc.get("base_price") or 0),
-                base_currency=str(doc.get("base_currency") or "CUP"),
-                is_available=bool(doc.get("is_available", True)),
+            _allowed_product_public(
+                doc,
+                category_map=category_map,
+                seller=seller,
                 selected=selected,
             )
         )
@@ -763,31 +890,28 @@ async def list_allowed_products_for_seller_network(seller_id: str) -> list[Gesto
 async def list_allowed_products_for_gestor(gestor_id: str, seller_id: str) -> list[GestorAllowedProductPublic]:
     access = await get_seller_gestor_catalog_access(seller_id)
     gestor = await _get_gestor_for_seller(seller_id, gestor_id)
+    seller = await _get_seller_doc(seller_id)
     selected_map = {
-        item.product_id: item.margin_amount
+        item.product_id: item
         for item in parse_selected_products(gestor.get("selected_products"))
     }
     products = await _list_seller_product_docs(seller_id)
+    category_map = await _seller_local_category_map(seller_id)
     result: list[GestorAllowedProductPublic] = []
     for doc in products:
         product_id = str(doc["_id"])
         if not product_is_allowed_for_gestores(access, product_id):
             continue
-        margin = selected_map.get(product_id)
-        base_price = float(doc.get("base_price") or 0)
+        selected_item = selected_map.get(product_id)
         result.append(
-            GestorAllowedProductPublic(
-                product_id=product_id,
-                name=doc.get("name") or "Producto",
-                image_url=doc.get("image_url") or "",
-                base_price=base_price,
-                base_currency=str(doc.get("base_currency") or "CUP"),
-                is_available=bool(doc.get("is_available", True)),
-                margin_amount=margin,
-                display_price=(
-                    compute_gestor_display_price(base_price, margin) if margin is not None else None
-                ),
-                selected=margin is not None,
+            _allowed_product_public(
+                doc,
+                category_map=category_map,
+                seller=seller,
+                selected=selected_item is not None,
+                margin_amount=selected_item.margin_amount if selected_item else None,
+                margin_mode=selected_item.margin_mode if selected_item else "fixed",
+                margin_percent=selected_item.margin_percent if selected_item else None,
             )
         )
     return result
@@ -816,22 +940,44 @@ async def update_gestor_selected_products(
             )
 
     product_ids = [item.product_id for item in payload.products]
+    owned_docs: dict[str, dict[str, Any]] = {}
     if product_ids:
         owned = await _list_seller_product_docs(seller_id)
-        owned_ids = {str(doc["_id"]) for doc in owned}
+        owned_docs = {str(doc["_id"]): doc for doc in owned}
         for product_id in product_ids:
-            if product_id not in owned_ids:
+            if product_id not in owned_docs:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Algunos productos no existen en el catálogo del negocio.",
                 )
+
+    normalized_products: list[GestorSelectedProduct] = []
+    for item in payload.products:
+        doc = owned_docs[item.product_id]
+        _, sale_price = gestor_store_sale_price(doc, seller)
+        mode = normalize_gestor_margin_mode(item.margin_mode)
+        percent = float(item.margin_percent or 0) if mode == "percent" else None
+        amount = compute_gestor_margin_amount(
+            sale_price,
+            margin_mode=mode,
+            margin_amount=item.margin_amount,
+            margin_percent=percent,
+        )
+        normalized_products.append(
+            GestorSelectedProduct(
+                product_id=item.product_id,
+                margin_amount=amount,
+                margin_mode=mode,
+                margin_percent=percent,
+            )
+        )
 
     now = to_utc_naive(utc_now())
     await get_gestores_collection().update_one(
         {"_id": gestor["_id"]},
         {
             "$set": {
-                "selected_products": selected_products_to_document(payload.products),
+                "selected_products": selected_products_to_document(normalized_products),
                 "updated_at": now,
                 "section_updated_at.productos": now,
             }

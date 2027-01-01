@@ -12,7 +12,7 @@ from app.marketplace.schemas import (
     MarketplaceGestorStoreLocalSectionPublic,
     MarketplaceProductPublic,
 )
-from app.products.utils import MARKETPLACE_PRODUCT_SORT, refresh_popularity_window
+from app.products.utils import MARKETPLACE_PRODUCT_SORT, discounted_amount, refresh_popularity_window
 from app.gestores.service import (
     compute_gestor_display_price,
     parse_gestor_catalog_access,
@@ -96,14 +96,20 @@ def apply_gestor_to_marketplace_product(
     gestor: dict[str, Any],
     margin_amount: float,
 ) -> MarketplaceGestorProductPublic:
-    """Precio público = base + margen; WhatsApp usa el teléfono del gestor."""
+    """Precio público = precio de venta de la tienda (con descuento) + margen; WhatsApp usa el teléfono del gestor."""
     store = _store_to_public(seller).model_copy(
         update={"phone": _gestor_public_ref(gestor).phone}
+    )
+    sale_price = discounted_amount(
+        product.base_price,
+        product.discount_percent,
+        currency=product.base_currency,
     )
     base = product.model_dump()
     base.update(
         {
-            "base_price": compute_gestor_display_price(product.base_price, margin_amount),
+            "base_price": compute_gestor_display_price(sale_price, margin_amount),
+            "discount_percent": None,
             "store": store,
             "gestor_id": str(gestor["_id"]),
             "gestor_username": str(gestor["username"]),
