@@ -44,7 +44,7 @@ async def seed_notice_seller(*, sms_credits: int = 0) -> dict[str, str]:
     customer_id = ObjectId()
     order_id = ObjectId()
     now = to_utc_naive(utc_now())
-    phone = f"{(int(str(customer_id), 16) % 90000000) + 10000000:08d}"
+    phone = f"5{(int(str(customer_id), 16) % 9000000) + 1000000:07d}"
     store_name = f"TEST Avisos SMS {seller_id}"
     await get_registrations_collection().insert_one(
         {
@@ -53,7 +53,7 @@ async def seed_notice_seller(*, sms_credits: int = 0) -> dict[str, str]:
             "store_name": store_name,
             "store_slug": f"test-avisos-sms-{seller_id}",
             "transfer_id": f"TEST-SMS-{seller_id}",
-            "phone": f"{(int(str(seller_id), 16) % 90000000) + 10000000:08d}",
+            "phone": f"5{(int(str(seller_id), 16) % 9000000) + 1000000:07d}",
             "email": f"seller-{seller_id}@notice-sms-e2e.test",
             "billing_period": "monthly",
             "plan_tier": "standard",

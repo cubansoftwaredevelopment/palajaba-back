@@ -37,7 +37,7 @@ def seed_seller() -> dict[str, str]:
                 "store_name": f"TEST Categorias {seller_id}",
                 "store_slug": f"test-categorias-{seller_id}",
                 "transfer_id": f"TEST-CAT-{seller_id}",
-                "phone": f"{int(str(seller_id), 16) % 100000000:08d}",
+                "phone": f"5{(int(str(seller_id), 16) % 9000000) + 1000000:07d}",
                 "billing_period": "monthly",
                 "plan_tier": "basic",
                 "profile_photo_url": "https://example.com/photo.jpg",

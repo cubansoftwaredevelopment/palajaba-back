@@ -1,0 +1,2 @@
+# Dominios bloqueados por Pa' La Jaba. Esta lista no se pisa al actualizar las listas públicas.
+example.com

@@ -36,8 +36,8 @@ async def seed_customer() -> str:
         {
             "_id": customer_id,
             "full_name": "Cliente Políticas",
-            "email": f"politicas-{customer_id}@example.com",
-            "phone": f"{int(str(customer_id), 16) % 90000000 + 10000000:08d}",
+            "email": f"politicas-{customer_id}@store-pages-e2e.test",
+            "phone": f"5{(int(str(customer_id), 16) % 9000000) + 1000000:07d}",
             "store_pages_e2e_marker": MARKER,
         }
     )

@@ -10,6 +10,7 @@ from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.admin.pending_confirmations import (
+    contact_phone_invalid,
     load_pending_confirmations,
     load_pending_confirmations_by_ids,
 )
@@ -562,6 +563,8 @@ def _pending_sms_targets(docs: list[dict[str, Any]]) -> list[dict[str, str]]:
     targets: list[dict[str, str]] = []
     seen: set[str] = set()
     for doc in docs:
+        if contact_phone_invalid(str(doc.get("phone") or "")):
+            continue
         phone = _seller_phone_e164(doc)
         if not phone or phone in seen:
             continue

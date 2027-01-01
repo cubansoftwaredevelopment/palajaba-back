@@ -5,6 +5,7 @@ from pydantic_core import PydanticCustomError
 
 from app.orders.constants import PAYMENT_CURRENCIES, OrderOrigin, OrderPaymentMethod, OrderStatus
 from app.utils.datetime import APP_DISPLAY_TZ, UtcDateTime
+from app.utils.phone import normalize_contact_phone
 
 
 class OrderItemCreate(BaseModel):
@@ -77,7 +78,34 @@ class DeliveryInfo(BaseModel):
                 "phone_primary_too_long",
                 "El teléfono de contacto no puede tener más de 20 caracteres.",
             )
-        return stripped
+        try:
+            return normalize_contact_phone(stripped)
+        except ValueError as exc:
+            raise PydanticCustomError(
+                "phone_primary_invalid",
+                "Ingresa un teléfono de contacto válido.",
+            ) from exc
+
+    @field_validator("phone_secondary", mode="before")
+    @classmethod
+    def validate_phone_secondary(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise PydanticCustomError(
+                "phone_secondary_invalid",
+                "Ingresa un teléfono de contacto válido.",
+            )
+        stripped = value.strip()
+        if not stripped:
+            return None
+        try:
+            return normalize_contact_phone(stripped)
+        except ValueError as exc:
+            raise PydanticCustomError(
+                "phone_secondary_invalid",
+                "Ingresa un teléfono de contacto válido.",
+            ) from exc
 
     @field_validator("recipient_name", "address")
     @classmethod

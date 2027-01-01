@@ -152,7 +152,7 @@ class QvaPaySubscriptionE2ETests(unittest.TestCase):
                 "billing_period": "quarterly",
                 "store_name": "Tienda alta QvaPay E2E",
                 "email": f"signup-{checkout['purchase_id']}@qvapay-plan-e2e.test",
-                "phone": f"{(int(checkout['purchase_id'], 16) % 90000000) + 10000000:08d}",
+                "phone": f"5{(int(checkout['purchase_id'], 16) % 9000000) + 1000000:07d}",
                 "password": "clave123",
                 "accepted_terms": True,
             }

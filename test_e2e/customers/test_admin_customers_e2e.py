@@ -25,7 +25,7 @@ async def seed_customer() -> dict[str, str]:
     await cleanup()
     customer_id = ObjectId()
     now = to_utc_naive(utc_now())
-    phone = f"{(int(str(customer_id), 16) % 90000000) + 10000000:08d}"
+    phone = f"5{(int(str(customer_id), 16) % 9000000) + 1000000:07d}"
     await get_customers_collection().insert_one({
         "_id": customer_id,
         "full_name": "Cliente Admin E2E",

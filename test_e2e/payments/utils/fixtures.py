@@ -37,7 +37,7 @@ async def seed_order(seller_id: str, *, deadline=None) -> dict[str, str]:
             "_id": customer_oid,
             "full_name": "Cliente QvaPay E2E",
             "email": f"customer-{customer_oid}@qvapay-e2e.test",
-            "phone": f"{(int(str(customer_oid), 16) % 90000000) + 10000000:08d}",
+            "phone": f"5{(int(str(customer_oid), 16) % 9000000) + 1000000:07d}",
             "identity_card": f"E2E{str(customer_oid)[-8:]}",
             MARKER: True,
         }
@@ -127,7 +127,7 @@ async def seed_inactive_plan_seller() -> dict[str, str]:
         "store_name": f"TEST QvaPay plan {seller_id}",
         "store_slug": f"test-qvapay-plan-{seller_id}",
         "transfer_id": f"TEST-QVAPAY-PLAN-{seller_id}",
-        "phone": f"{(int(str(seller_id), 16) % 90000000) + 10000000:08d}",
+        "phone": f"5{(int(str(seller_id), 16) % 9000000) + 1000000:07d}",
         "email": f"seller-{seller_id}@qvapay-plan-e2e.test",
         "billing_period": "monthly",
         "plan_tier": "standard",

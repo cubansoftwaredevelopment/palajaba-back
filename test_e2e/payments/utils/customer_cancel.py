@@ -65,7 +65,7 @@ async def seed_customer() -> str:
         "_id": customer_id,
         "full_name": "Cliente Cancelación E2E",
         "email": f"customer-{customer_id}@cancel-e2e.test",
-        "phone": f"{(int(str(customer_id), 16) % 90000000) + 10000000:08d}",
+        "phone": f"5{(int(str(customer_id), 16) % 9000000) + 1000000:07d}",
         "identity_card": f"CI{str(customer_id)[-10:]}",
         "qvapay_username": "cliente2e",
         "created_at": now,

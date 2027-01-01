@@ -22,8 +22,8 @@ MARKER = "mensajero_delete_e2e"
 
 
 def phone_for(seed: str, slot: int) -> str:
-    base = (int(seed[-8:], 16) + slot * 97) % 90_000_000 + 10_000_000
-    return f"{base:08d}"
+    base = (int(seed[-8:], 16) + slot * 97) % 9_000_000 + 1_000_000
+    return f"5{base:07d}"
 
 
 def roles_for(situation: str) -> list[str]:

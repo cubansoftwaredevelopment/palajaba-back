@@ -50,7 +50,7 @@ async def _seed_seller() -> dict[str, str]:
             "store_name": store_name(str(seller_id)),
             "store_slug": store_slug(str(seller_id)),
             "transfer_id": f"TEST-PAGES-{seller_id}",
-            "phone": f"{int(str(seller_id), 16) % 100000000:08d}",
+            "phone": f"5{(int(str(seller_id), 16) % 9000000) + 1000000:07d}",
             "billing_period": "monthly",
             "plan_tier": "standard",
             "is_trial": False,

@@ -27,8 +27,8 @@ def patch_gestor_otp():
 
 
 def phone_for(seed: str) -> str:
-    base = (int(seed[-8:], 16) + 41) % 90_000_000 + 10_000_000
-    return f"{base:08d}"
+    base = (int(seed[-8:], 16) + 41) % 9_000_000 + 1_000_000
+    return f"5{base:07d}"
 
 
 async def _cleanup_seller(seller_id: str) -> None:

@@ -38,7 +38,7 @@ async def cleanup() -> None:
 
 
 def _phone_from_oid(oid: ObjectId) -> str:
-    return f"{(int(str(oid), 16) % 90000000) + 10000000:08d}"
+    return f"5{(int(str(oid), 16) % 9000000) + 1000000:07d}"
 
 
 async def seed_order_pair(*, status: str = "completed") -> dict[str, str]:

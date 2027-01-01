@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.constants import CURRENCY_CODES, DEFAULT_ADVERTISING_PRICES, DEFAULT_PLAN_PRICES
+from app.utils.email import normalize_permanent_email
 from app.utils.phone import normalize_admin_phone, normalize_phone_digits
 
 PlanCurrency = Literal["CUP", "USD", "EUR", "QUSD"]
@@ -95,12 +96,10 @@ def default_advertising_prices() -> AdvertisingPricesSettings:
 def normalize_admin_email(value: str | None) -> str | None:
     if value is None:
         return None
-    email = str(value).strip().lower()
+    email = str(value).strip()
     if not email:
         return None
-    if "@" not in email or "." not in email.split("@")[-1]:
-        raise ValueError("Indica un correo válido.")
-    return email
+    return normalize_permanent_email(email)
 
 
 class PlatformAdminContact(BaseModel):

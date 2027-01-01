@@ -3,6 +3,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.utils.email import normalize_permanent_email
 from app.utils.phone import normalize_phone_digits
 
 
@@ -132,10 +133,7 @@ class SellerEmailUpdate(BaseModel):
     @field_validator("email")
     @classmethod
     def normalize_email(cls, value: str) -> str:
-        email = str(value).strip().lower()
-        if "@" not in email or "." not in email.split("@")[-1]:
-            raise ValueError("El correo no es válido.")
-        return email
+        return normalize_permanent_email(value)
 
 
 class SellerContactOtpStartResponse(BaseModel):

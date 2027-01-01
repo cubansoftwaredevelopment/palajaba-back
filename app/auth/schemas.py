@@ -12,6 +12,8 @@ from app.auth.profile_schemas import (
 )
 from app.gestores.schemas import GestorCatalogAccess
 from app.utils.datetime import UtcDateTime
+from app.utils.email import normalize_permanent_email
+from app.utils.phone import extract_phone_digits, normalize_phone_digits
 
 LoginMethod = Literal["phone", "store_name"]
 BillingPeriod = Literal["monthly", "quarterly", "yearly"]
@@ -30,9 +32,7 @@ class SellerLoginRequest(BaseModel):
     def normalize_phone(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        digits = "".join(ch for ch in value if ch.isdigit())
-        if digits.startswith("53") and len(digits) == 10:
-            digits = digits[2:]
+        digits = extract_phone_digits(value)
         if len(digits) != 8:
             raise ValueError("El teléfono debe tener 8 dígitos.")
         return digits
@@ -171,9 +171,7 @@ class PasswordResetStartRequest(BaseModel):
     def normalize_phone(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        digits = "".join(ch for ch in value if ch.isdigit())
-        if digits.startswith("53") and len(digits) == 10:
-            digits = digits[2:]
+        digits = extract_phone_digits(value)
         if len(digits) != 8:
             raise ValueError("El teléfono debe tener 8 dígitos.")
         return digits
@@ -280,12 +278,7 @@ class RegisterRequest(BaseModel):
     @field_validator("phone")
     @classmethod
     def normalize_phone(cls, value: str) -> str:
-        digits = "".join(ch for ch in value if ch.isdigit())
-        if digits.startswith("53") and len(digits) == 10:
-            digits = digits[2:]
-        if len(digits) != 8:
-            raise ValueError("El teléfono debe tener 8 dígitos.")
-        return digits
+        return normalize_phone_digits(value)
 
     @field_validator("discount_code")
     @classmethod
@@ -300,10 +293,7 @@ class RegisterRequest(BaseModel):
     @field_validator("email")
     @classmethod
     def normalize_email(cls, value: str) -> str:
-        email = str(value).strip().lower()
-        if "@" not in email or "." not in email.split("@")[-1]:
-            raise ValueError("El correo no es válido.")
-        return email
+        return normalize_permanent_email(value)
 
     @model_validator(mode="after")
     def require_transfer_for_paid(self) -> "RegisterRequest":

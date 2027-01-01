@@ -10,6 +10,7 @@ anyio==4.15.1
 certifi==2026.11.20
 idna==3.20
 python-multipart==0.0.34
+phonenumbers==9.0.46
 reportlab==4.5.1
 Pillow==13.0.0
 cloudinary==1.44.1

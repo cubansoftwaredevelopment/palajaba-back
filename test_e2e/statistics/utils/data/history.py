@@ -25,7 +25,7 @@ def store_name(seller_id: ObjectId) -> str:
 
 
 def _phone(seller_id: ObjectId) -> str:
-    return f"{int(str(seller_id), 16) % 100000000:08d}"
+    return f"5{(int(str(seller_id), 16) % 9000000) + 1000000:07d}"
 
 
 def completed_at() -> datetime:

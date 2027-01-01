@@ -55,7 +55,7 @@ async def seed_customer() -> str:
         "_id": customer_id,
         "full_name": "José QvaPay",
         "email": f"jose-{customer_id}@qvapay-e2e.test",
-        "phone": f"{(int(str(customer_id), 16) % 90000000) + 10000000:08d}",
+        "phone": f"5{(int(str(customer_id), 16) % 9000000) + 1000000:07d}",
         "created_at": now,
         "updated_at": now,
         MARKER: True,
@@ -187,7 +187,7 @@ class QvaPayMessengerCheckoutE2ETests(unittest.TestCase):
 
             # Rocío existe, pero todavía no verificó QvaPay.
             alias = f"rocio{seller['seller_id'][-6:]}"
-            messenger_phone = f"{(int(seller['seller_id'], 16) % 80000000) + 20000000:08d}"
+            messenger_phone = f"5{(int(seller['seller_id'], 16) % 9000000) + 1000000:07d}"
             messenger = client.post(
                 "/api/auth/me/mensajeros",
                 headers=seller_headers,

@@ -10,6 +10,8 @@ from bson import ObjectId
 from fastapi import HTTPException
 
 from app.admin.schemas import AdminPendingConfirmationPublic
+from app.utils.email import is_permanent_email
+from app.utils.phone import is_valid_cuban_phone
 from app.database import (
     get_customer_otp_challenges_collection,
     get_customers_collection,
@@ -22,6 +24,23 @@ from app.utils.datetime import to_utc_naive, utc_now
 logger = logging.getLogger(__name__)
 
 PendingKind = Literal["customer", "seller"]
+INVALID_CONTACT_STATUS = "Email/número invalidado"
+
+
+def contact_email_invalid(email: str) -> bool:
+    value = _email(email)
+    return bool(value) and not is_permanent_email(value)
+
+
+def contact_phone_invalid(phone: str) -> bool:
+    value = str(phone or "").strip()
+    return bool(value) and not is_valid_cuban_phone(value)
+
+
+def contact_invalidated(doc: dict[str, Any]) -> bool:
+    return contact_email_invalid(str(doc.get("email") or "")) or contact_phone_invalid(
+        str(doc.get("phone") or "")
+    )
 
 
 def _phone(value: str) -> str:
@@ -51,6 +70,8 @@ def _display_name(doc: dict[str, Any]) -> str:
 
 
 def _status_label(doc: dict[str, Any]) -> str:
+    if contact_invalidated(doc):
+        return INVALID_CONTACT_STATUS
     if doc.get("payment_pending"):
         return "Pago pendiente"
     email_ok = bool(doc.get("email_verified"))
@@ -158,6 +179,32 @@ async def remember_pending_confirmation(
         return
     payload["created_at"] = now
     await collection.insert_one(payload)
+
+
+async def remember_invalid_signup_attempt(
+    *,
+    kind: PendingKind,
+    email: str = "",
+    phone: str = "",
+    display_name: str = "",
+    full_name: str | None = None,
+    store_name: str | None = None,
+    identity_card: str | None = None,
+) -> None:
+    if not contact_email_invalid(email) and not contact_phone_invalid(phone):
+        return
+    try:
+        await remember_pending_confirmation(
+            kind=kind,
+            email=email,
+            phone=phone,
+            display_name=display_name,
+            full_name=full_name,
+            store_name=store_name,
+            identity_card=identity_card,
+        )
+    except Exception:
+        logger.exception("No se pudo guardar el alta con correo o teléfono invalidado")
 
 
 async def remember_pending_from_customer_challenge(doc: dict[str, Any] | None) -> None:

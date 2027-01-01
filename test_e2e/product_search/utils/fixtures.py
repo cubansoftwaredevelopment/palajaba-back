@@ -27,7 +27,7 @@ def store_name(seller_id: str) -> str:
 
 
 def _unique_phone(seed: ObjectId) -> str:
-    return f"{int(str(seed), 16) % 100000000:08d}"
+    return f"5{(int(str(seed), 16) % 9000000) + 1000000:07d}"
 
 
 def seller_document(*, seller_id: ObjectId) -> dict:

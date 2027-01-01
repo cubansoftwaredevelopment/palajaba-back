@@ -3,8 +3,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response as StarletteResponse
 from starlette.types import Scope
@@ -105,6 +107,34 @@ app = FastAPI(
 
 app.middleware("http")(idempotency_middleware)
 app.middleware("http")(request_telemetry_middleware)
+
+_INVALID_SIGNUP_PATHS = {
+    "/api/register/otp/start": "seller",
+    "/api/customers/register/otp/start": "customer",
+}
+
+
+@app.exception_handler(RequestValidationError)
+async def remember_invalid_signup_validation(request, exc: RequestValidationError):
+    kind = _INVALID_SIGNUP_PATHS.get(request.url.path)
+    if kind:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if isinstance(body, dict):
+            from app.admin.pending_confirmations import remember_invalid_signup_attempt
+
+            await remember_invalid_signup_attempt(
+                kind=kind,
+                email=str(body.get("email") or ""),
+                phone=str(body.get("phone") or ""),
+                display_name=str(body.get("full_name") or body.get("store_name") or ""),
+                full_name=str(body.get("full_name") or "") or None,
+                store_name=str(body.get("store_name") or "") or None,
+                identity_card=str(body.get("identity_card") or "") or None,
+            )
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(exc.errors())})
 
 app.add_middleware(
     CORSMiddleware,

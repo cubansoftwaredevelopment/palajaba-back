@@ -3,12 +3,16 @@ from typing import Any
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.utils.datetime import UtcDateTime
+from app.utils.email import normalize_permanent_email
+from app.utils.phone import extract_phone_digits, normalize_phone_digits
 
 
 def _normalize_phone(value: str) -> str:
-    digits = "".join(character for character in value if character.isdigit())
-    if digits.startswith("53") and len(digits) == 10:
-        digits = digits[2:]
+    return normalize_phone_digits(value)
+
+
+def _normalize_login_phone(value: str) -> str:
+    digits = extract_phone_digits(value)
     if len(digits) != 8:
         raise ValueError("El teléfono debe tener 8 dígitos.")
     return digits
@@ -30,11 +34,7 @@ class CustomerRegisterRequest(BaseModel):
     @field_validator("email")
     @classmethod
     def normalize_email(cls, value: str) -> str:
-        normalized = value.strip().lower()
-        local, separator, domain = normalized.partition("@")
-        if not separator or not local or "." not in domain:
-            raise ValueError("Ingresa un correo válido.")
-        return normalized
+        return normalize_permanent_email(value)
 
     @field_validator("phone")
     @classmethod
@@ -77,7 +77,7 @@ class CustomerLoginRequest(BaseModel):
     @field_validator("phone")
     @classmethod
     def normalize_login_phone(cls, value: str) -> str:
-        return _normalize_phone(value)
+        return _normalize_login_phone(value)
 
 
 class CustomerPublic(BaseModel):
@@ -121,11 +121,7 @@ class CustomerEmailUpdateRequest(BaseModel):
     @field_validator("email")
     @classmethod
     def normalize_email(cls, value: str) -> str:
-        normalized = value.strip().lower()
-        local, separator, domain = normalized.partition("@")
-        if not separator or not local or "." not in domain:
-            raise ValueError("Ingresa un correo válido.")
-        return normalized
+        return normalize_permanent_email(value)
 
 
 class CustomerPhoneUpdateRequest(BaseModel):
@@ -167,7 +163,7 @@ class CustomerPasswordResetStartRequest(BaseModel):
     @field_validator("phone")
     @classmethod
     def normalize_phone_field(cls, value: str) -> str:
-        return _normalize_phone(value)
+        return _normalize_login_phone(value)
 
 
 class CustomerPasswordResetStartResponse(BaseModel):
