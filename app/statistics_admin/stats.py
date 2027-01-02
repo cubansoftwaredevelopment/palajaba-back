@@ -396,17 +396,6 @@ async def get_stats_summary(start: datetime, end: datetime) -> AdminStatsSummary
     products = get_catalog_products_collection()
     products_in_period = _products_at(end)
     products_existing = await products.count_documents(products_in_period)
-    active_sellers = await registrations.find(
-        active_store_filter,
-        {"_id": 1},
-    ).to_list(length=None)
-    active_seller_ids = [str(seller["_id"]) for seller in active_sellers]
-    products_visible = await products.count_documents({
-        **products_in_period,
-        "seller_id": {"$in": active_seller_ids},
-        "is_available": True,
-        "view_only": {"$ne": True},
-    }) if active_seller_ids else 0
     orders_total = await get_orders_collection().count_documents(
         {"created_at": {"$gte": start, "$lt": end}}
     )
@@ -483,7 +472,6 @@ async def get_stats_summary(start: datetime, end: datetime) -> AdminStatsSummary
         pending_registrations=pending_registrations,
         published_products=products_existing,
         products_existing=products_existing,
-        products_visible=products_visible,
         orders_total=orders_total,
         marketplace_visits=marketplace_visits,
     )
