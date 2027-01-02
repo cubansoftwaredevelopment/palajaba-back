@@ -77,7 +77,8 @@ class Settings(BaseSettings):
     @classmethod
     def normalize_public_site_url(cls, value: object) -> object:
         if isinstance(value, str):
-            return value.strip().rstrip("/")
+            cleaned = value.strip().rstrip("/")
+            return cleaned or "https://palajaba.com"
         return value
 
     @field_validator("public_api_url", mode="before")

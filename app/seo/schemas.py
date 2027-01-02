@@ -13,6 +13,16 @@ class SeoIndexableUrlsPublic(BaseModel):
     urls: list[SeoSitemapUrlPublic] = Field(default_factory=list)
 
 
+class SeoProductPagePublic(BaseModel):
+    path: str
+    title: str
+    description: str
+    canonical: str
+    og_image: str
+    head_html: str
+    body_html: str
+
+
 class SeoStorePagePublic(BaseModel):
     slug: str
     title: str
@@ -21,3 +31,4 @@ class SeoStorePagePublic(BaseModel):
     og_image: str
     head_html: str
     body_html: str
+    product_pages: list[SeoProductPagePublic] = Field(default_factory=list)

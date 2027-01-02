@@ -4,8 +4,11 @@ from datetime import datetime
 from typing import Any
 from xml.sax.saxutils import escape
 
-from app.database import get_registrations_collection
+from app.database import get_catalog_products_collection, get_registrations_collection
 from app.auth.seller_profile import is_profile_complete
+from app.products.service import MIN_CATALOG_PRODUCTS
+from app.seo.catalog import product_sale_areas
+from app.seo.slugs import product_municipality_path
 from app.subscriptions.service import is_publicly_listed
 from app.utils.reserved_store_slugs import is_reserved_store_slug
 from app.utils.store_slug import store_name_to_slug
@@ -32,6 +35,21 @@ def _format_lastmod(value: Any) -> str | None:
     return None
 
 
+async def _active_product_counts(seller_ids: list[str]) -> dict[str, int]:
+    if not seller_ids:
+        return {}
+    counts: dict[str, int] = {}
+    cursor = get_catalog_products_collection().aggregate(
+        [
+            {"$match": {"seller_id": {"$in": seller_ids}, "deleted_at": None}},
+            {"$group": {"_id": "$seller_id", "count": {"$sum": 1}}},
+        ]
+    )
+    async for row in cursor:
+        counts[str(row.get("_id") or "")] = int(row.get("count") or 0)
+    return counts
+
+
 async def list_indexable_store_entries() -> list[dict[str, Any]]:
     collection = get_registrations_collection()
     cursor = collection.find(
@@ -49,12 +67,13 @@ async def list_indexable_store_entries() -> list[dict[str, Any]]:
             "category_ids": 1,
             "offers_delivery": 1,
             "business_area": 1,
+            "delivery_areas": 1,
             "subscription_starts_at": 1,
             "subscription_ends_at": 1,
         },
     )
 
-    entries: list[dict[str, Any]] = []
+    candidates: list[dict[str, Any]] = []
     async for doc in cursor:
         if not is_publicly_listed(doc) or not is_profile_complete(doc):
             continue
@@ -63,10 +82,33 @@ async def list_indexable_store_entries() -> list[dict[str, Any]]:
         if is_reserved_store_slug(slug):
             continue
 
+        candidates.append(doc)
+
+    counts = await _active_product_counts([str(doc["_id"]) for doc in candidates])
+    entries: list[dict[str, Any]] = []
+    products_col = get_catalog_products_collection()
+
+    for doc in candidates:
+        seller_id = str(doc["_id"])
+        if counts.get(seller_id, 0) < MIN_CATALOG_PRODUCTS:
+            continue
+
+        slug = doc.get("store_slug") or store_name_to_slug(str(doc.get("store_name", "")))
+        product_paths: list[str] = []
+        product_cursor = products_col.find(
+            {"seller_id": seller_id, "deleted_at": None},
+            {"sales_areas": 1},
+        )
+        async for product in product_cursor:
+            product_id = str(product["_id"])
+            for area in product_sale_areas(product, doc):
+                product_paths.append(product_municipality_path(slug, product_id, area))
+
         entries.append(
             {
                 "slug": slug,
                 "lastmod": _format_lastmod(doc.get("updated_at")),
+                "product_paths": product_paths,
             }
         )
 
@@ -101,6 +143,15 @@ def build_sitemap_url_entries(
                 "priority": "0.8",
             }
         )
+        for path in entry.get("product_paths") or []:
+            urls.append(
+                {
+                    "loc": f"{base}{path}",
+                    "lastmod": entry.get("lastmod"),
+                    "changefreq": "weekly",
+                    "priority": "0.6",
+                }
+            )
 
     return urls
 

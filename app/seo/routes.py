@@ -2,7 +2,8 @@ from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import PlainTextResponse, Response
 
 from app.config import settings
-from app.seo.schemas import SeoIndexableUrlsPublic, SeoStorePagePublic
+from app.seo.schemas import SeoIndexableUrlsPublic, SeoProductPagePublic, SeoStorePagePublic
+from app.seo import product_page as seo_product_page_service
 from app.seo import service as seo_service
 from app.seo import store_page as seo_store_page_service
 
@@ -41,6 +42,73 @@ async def get_robots_txt():
     return "\n".join(lines) + "\n"
 
 
+@router.get("/store/{store_slug}/producto/{product_id}/{province_slug}/{municipality_slug}.html")
+async def get_product_seo_html(
+    store_slug: str,
+    product_id: str,
+    province_slug: str,
+    municipality_slug: str,
+):
+    try:
+        html = await seo_product_page_service.build_product_page_document(
+            store_slug,
+            product_id,
+            province_slug,
+            municipality_slug,
+            site_url=settings.public_site_url,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+    return Response(content=html, media_type="text/html; charset=utf-8")
+
+
+@router.get(
+    "/store/{store_slug}/producto/{product_id}/{province_slug}/{municipality_slug}",
+    response_model=SeoProductPagePublic,
+)
+async def get_product_seo_page(
+    store_slug: str,
+    product_id: str,
+    province_slug: str,
+    municipality_slug: str,
+):
+    try:
+        bundle = await seo_product_page_service.load_seo_product_page(
+            store_slug,
+            product_id,
+            province_slug,
+            municipality_slug,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+    site_url = settings.public_site_url
+    product = bundle["product"]
+    store = bundle["store"]
+    area = bundle["area"]
+    path = seo_product_page_service.build_product_canonical_url(
+        site_url, store.store_slug, product.id, area
+    ).replace(site_url.rstrip("/"), "").lstrip("/")
+    return SeoProductPagePublic(
+        path=path,
+        title=seo_product_page_service.build_product_page_title(bundle),
+        description=seo_product_page_service.build_product_meta_description(bundle),
+        canonical=seo_product_page_service.build_product_canonical_url(
+            site_url, store.store_slug, product.id, area
+        ),
+        og_image=product.image_url or store.profile_photo_url or f"{site_url.rstrip('/')}/logo.png",
+        head_html=seo_product_page_service.build_product_head_html(bundle, site_url=site_url),
+        body_html=seo_product_page_service.build_product_body_html(bundle, site_url=site_url),
+    )
+
+
 @router.get("/store/{store_slug}.html")
 async def get_store_seo_html(store_slug: str):
     try:
@@ -66,7 +134,11 @@ async def get_store_seo_page(store_slug: str):
         )
 
     try:
-        catalog = await seo_store_page_service.load_seo_store_catalog(store_slug)
+        bundle = await seo_store_page_service.load_seo_store_catalog(store_slug)
+        product_pages = await seo_product_page_service.list_store_product_pages(
+            store_slug,
+            site_url=settings.public_site_url,
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -74,12 +146,14 @@ async def get_store_seo_page(store_slug: str):
         ) from exc
 
     site_url = settings.public_site_url
+    store = bundle["store"]
     return SeoStorePagePublic(
-        slug=catalog.store.store_slug,
-        title=seo_store_page_service.build_store_page_title(catalog),
-        description=seo_store_page_service.build_store_meta_description(catalog),
-        canonical=seo_store_page_service.build_store_canonical_url(site_url, catalog.store.store_slug),
-        og_image=catalog.store.profile_photo_url or f"{site_url.rstrip('/')}/logo.png",
-        head_html=seo_store_page_service.build_store_head_html(catalog, site_url=site_url),
-        body_html=seo_store_page_service.build_store_body_html(catalog),
+        slug=store.store_slug,
+        title=seo_store_page_service.build_store_page_title(bundle),
+        description=seo_store_page_service.build_store_meta_description(bundle),
+        canonical=seo_store_page_service.build_store_canonical_url(site_url, store.store_slug),
+        og_image=store.profile_photo_url or f"{site_url.rstrip('/')}/logo.png",
+        head_html=seo_store_page_service.build_store_head_html(bundle, site_url=site_url),
+        body_html=seo_store_page_service.build_store_body_html(bundle, site_url=site_url),
+        product_pages=product_pages,
     )
