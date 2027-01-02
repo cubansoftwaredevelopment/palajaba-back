@@ -14,6 +14,7 @@ from app.orders.schemas import (
     CreateOrderRequest,
     CreateSellerManualOrderRequest,
     DeliveryInfo,
+    DeliveryInfoPublic,
     OrderAgreementsPublic,
     OrderItemPublic,
     OrderPublic,
@@ -29,7 +30,7 @@ from app.auth.store_pages import (
     store_page_has_content,
     store_pages_from_document,
 )
-from app.subscriptions.service import is_subscription_active
+from app.subscriptions.service import is_publicly_listed
 from app.exchange_rates.service import resolve_seller_cup_per_unit
 from app.utils.currency_conversion import VALID_CURRENCIES
 from app.utils.datetime import APP_DISPLAY_TZ, to_utc_naive, utc_now
@@ -151,7 +152,7 @@ def _doc_to_public(doc: dict[str, Any]) -> OrderPublic:
         items=_public_items(doc.get("items") or []),
         subtotals=[OrderSubtotalPublic(**entry) for entry in doc.get("subtotals") or []],
         delivery_requested=bool(doc.get("delivery_requested")),
-        delivery=DeliveryInfo(**delivery) if delivery else None,
+        delivery=DeliveryInfoPublic(**delivery) if delivery else None,
         delivery_price=doc.get("delivery_price"),
         delivery_currency=doc.get("delivery_currency"),
         payment_currency=doc.get("payment_currency"),
@@ -263,7 +264,7 @@ async def _get_seller_doc(store_id: str) -> dict[str, Any]:
         raise ValueError("Tienda no válida.") from exc
 
     seller = await get_registrations_collection().find_one({"_id": seller_oid})
-    if seller is None or not is_subscription_active(seller):
+    if seller is None or not is_publicly_listed(seller):
         raise ValueError("Tienda no encontrada o no disponible.")
 
     return seller

@@ -487,7 +487,11 @@ async def update_seller_profile(
         "social_facebook": social_facebook,
         "social_links": [link.model_dump() for link in social_links],
         "offers_delivery": payload.offers_delivery,
-        "gestores_enabled": bool(payload.gestores_enabled),
+        "gestores_enabled": (
+            bool(payload.gestores_enabled)
+            if is_subscription_active(doc)
+            else bool(doc.get("gestores_enabled"))
+        ),
         "business_area": business_area,
         "delivery_areas": delivery_areas,
         "updated_at": now,

@@ -55,7 +55,7 @@ async def update_seller_profile(
 @router.patch("/me/store-name", response_model=SellerPublic)
 async def update_seller_store_name(
     payload: SellerStoreNameUpdate,
-    seller_payload: dict = Depends(require_active_seller),
+    seller_payload: dict = Depends(require_profile_seller),
 ):
     return await profile_service.update_seller_store_name(seller_payload["seller_id"], payload)
 
@@ -71,7 +71,7 @@ async def upload_profile_photo(
 @router.post("/me/store-banners", response_model=SellerPublic, status_code=201)
 async def upload_store_banner(
     photo: UploadFile = File(...),
-    seller_payload: dict = Depends(require_active_seller),
+    seller_payload: dict = Depends(require_profile_seller),
 ):
     seller, created = await profile_service.add_store_banner(seller_payload["seller_id"], photo)
     if created:
@@ -92,7 +92,7 @@ async def upload_store_banner(
 async def update_store_banner(
     banner_id: str,
     payload: StoreBannerUpdate,
-    seller_payload: dict = Depends(require_active_seller),
+    seller_payload: dict = Depends(require_profile_seller),
 ):
     return await profile_service.set_store_banner_active(
         seller_payload["seller_id"],
@@ -104,7 +104,7 @@ async def update_store_banner(
 @router.patch("/me/store-pages", response_model=SellerPublic)
 async def update_store_page(
     payload: StorePageUpdate,
-    seller_payload: dict = Depends(require_active_seller),
+    seller_payload: dict = Depends(require_profile_seller),
 ):
     return await profile_service.update_store_page(seller_payload["seller_id"], payload)
 
@@ -112,7 +112,7 @@ async def update_store_page(
 @router.post("/me/store-pages/images")
 async def upload_store_page_image(
     photo: UploadFile = File(...),
-    seller_payload: dict = Depends(require_active_seller),
+    seller_payload: dict = Depends(require_profile_seller),
 ):
     return await profile_service.upload_store_page_image(seller_payload["seller_id"], photo)
 
@@ -120,7 +120,7 @@ async def upload_store_page_image(
 @router.delete("/me/store-banners/{banner_id}", response_model=SellerPublic)
 async def remove_store_banner(
     banner_id: str,
-    seller_payload: dict = Depends(require_active_seller),
+    seller_payload: dict = Depends(require_profile_seller),
 ):
     return await profile_service.delete_store_banner(
         seller_payload["seller_id"],
@@ -129,7 +129,7 @@ async def remove_store_banner(
 
 
 @router.get("/me/gestores", response_model=list[GestorPublic])
-async def list_my_gestores(seller_payload: dict = Depends(require_seller)):
+async def list_my_gestores(seller_payload: dict = Depends(require_active_seller)):
     return await gestores_service.list_seller_gestores(seller_payload["seller_id"])
 
 
@@ -145,7 +145,7 @@ async def create_my_gestor(
 
 
 @router.get("/me/gestores/catalog-access", response_model=GestorCatalogAccess)
-async def get_my_gestor_catalog_access(seller_payload: dict = Depends(require_seller)):
+async def get_my_gestor_catalog_access(seller_payload: dict = Depends(require_active_seller)):
     return await gestores_service.get_seller_gestor_catalog_access(seller_payload["seller_id"])
 
 
@@ -161,7 +161,7 @@ async def update_my_gestor_catalog_access(
 
 
 @router.get("/me/gestores/checkout-phones", response_model=GestorCheckoutPhones)
-async def get_my_gestor_checkout_phones(seller_payload: dict = Depends(require_seller)):
+async def get_my_gestor_checkout_phones(seller_payload: dict = Depends(require_active_seller)):
     return await gestores_service.get_seller_checkout_phones(seller_payload["seller_id"])
 
 
@@ -177,7 +177,7 @@ async def update_my_gestor_checkout_phones(
 
 
 @router.get("/me/gestores/network-products", response_model=list[GestorAllowedProductPublic])
-async def list_my_gestor_network_products(seller_payload: dict = Depends(require_seller)):
+async def list_my_gestor_network_products(seller_payload: dict = Depends(require_active_seller)):
     return await gestores_service.list_allowed_products_for_seller_network(
         seller_payload["seller_id"]
     )

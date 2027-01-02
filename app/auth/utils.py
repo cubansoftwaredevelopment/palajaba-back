@@ -318,11 +318,12 @@ async def require_profile_seller(
             detail="Cuenta de tienda no encontrada.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    if is_subscription_active(doc) or (
+    if doc.get("status") in {"approved", "expired"} or (
         doc.get("status") == "pending" and doc.get("owner_portal_enabled")
     ):
+        if doc.get("status") == "approved" and not is_subscription_active(doc):
+            await mark_registration_expired_if_needed(doc)
         return seller_payload
-    await mark_registration_expired_if_needed(doc)
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=INACTIVE_SUBSCRIPTION_DETAIL,

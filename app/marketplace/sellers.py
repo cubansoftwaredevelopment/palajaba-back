@@ -21,7 +21,7 @@ from app.catalogs.catalog_theme import (
 )
 from app.subscriptions.service import seller_has_full_store_customization, seller_has_store_banners
 from app.auth.seller_profile import is_profile_complete, social_links_from_document
-from app.subscriptions.service import is_subscription_active
+from app.subscriptions.service import is_publicly_listed
 from app.utils.phone import phone_display
 from app.utils.store_slug import decode_store_ref, store_name_to_slug
 from app.marketplace.utils import (
@@ -156,7 +156,7 @@ async def _resolve_store_catalog_seller(store_ref: str) -> dict[str, Any]:
     """Página pública de una tienda: no exige que el comprador esté en la misma zona."""
     seller = await _find_seller_by_store_ref(store_ref)
 
-    if not is_subscription_active(seller):
+    if not is_publicly_listed(seller):
         raise ValueError("Tienda no encontrada.")
 
     if not is_profile_complete(seller):
@@ -178,7 +178,7 @@ async def _get_visible_sellers(
 ) -> dict[str, dict[str, Any]]:
     registrations = get_registrations_collection()
     seller_query = {
-        "status": "approved",
+        "status": {"$in": ["approved", "expired"]},
         "deleted_at": None,
         "profile_photo_url": {"$exists": True, "$ne": None},
         "offers_delivery": {"$exists": True},
@@ -203,7 +203,7 @@ async def _get_visible_sellers(
     visible_sellers = [
         doc
         for doc in seller_docs
-        if is_subscription_active(doc) and is_profile_complete(doc)
+        if is_publicly_listed(doc) and is_profile_complete(doc)
     ]
     return {str(doc["_id"]): doc for doc in visible_sellers}
 
@@ -216,7 +216,7 @@ async def _get_pickup_sellers_in_municipalities(
 
     registrations = get_registrations_collection()
     seller_query = {
-        "status": "approved",
+        "status": {"$in": ["approved", "expired"]},
         "deleted_at": None,
         "profile_photo_url": {"$exists": True, "$ne": None},
         "offers_delivery": {"$exists": True},
@@ -234,7 +234,7 @@ async def _get_pickup_sellers_in_municipalities(
     visible_sellers = [
         doc
         for doc in seller_docs
-        if is_subscription_active(doc) and is_profile_complete(doc)
+        if is_publicly_listed(doc) and is_profile_complete(doc)
     ]
     return {str(doc["_id"]): doc for doc in visible_sellers}
 

@@ -4,7 +4,7 @@ from bson import ObjectId
 from fastapi import APIRouter, Depends, Query
 
 from app.database import get_registrations_collection
-from app.auth.utils import require_seller
+from app.auth.utils import require_active_seller, require_seller
 from app.seller_statistics import service
 from app.seller_statistics.schemas import (
     HighViewsLowSales,
@@ -21,7 +21,7 @@ from app.seller_statistics.stats import Granularity
 router = APIRouter()
 
 
-async def _require_statistics_plan(payload: dict = Depends(require_seller)) -> dict:
+async def _require_statistics_plan(payload: dict = Depends(require_active_seller)) -> dict:
     from app.subscriptions.plugins import require_plugin
 
     doc = await get_registrations_collection().find_one({"_id": ObjectId(str(payload["seller_id"]))})

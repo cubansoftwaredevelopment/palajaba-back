@@ -568,6 +568,32 @@ async def replace_subscription(
     return await _registration_to_public(updated)
 
 
+async def revoke_subscription(registration_id: str) -> RegistrationPublic:
+    collection = get_registrations_collection()
+    doc = await _get_document_or_404(collection, registration_id)
+
+    if doc["status"] != "approved":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Solo se puede revocar la suscripción de una tienda aprobada.",
+        )
+
+    now = to_utc_naive(utc_now())
+    await collection.update_one(
+        {"_id": doc["_id"], "status": "approved"},
+        {
+            "$set": {
+                "status": "expired",
+                "subscription_ends_at": now,
+                "updated_at": now,
+            }
+        },
+    )
+
+    updated = await collection.find_one({"_id": doc["_id"]})
+    return await _registration_to_public(updated)
+
+
 async def renew_registration(
     registration_id: str,
     subscription_ends_at: datetime | None,

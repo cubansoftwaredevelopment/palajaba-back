@@ -23,7 +23,7 @@ from app.catalogs.catalog_theme import (
 from app.products.utils import MARKETPLACE_PRODUCT_SORT, refresh_popularity_window
 from app.subscriptions.service import seller_has_full_store_customization
 from app.auth.seller_profile import is_profile_complete
-from app.subscriptions.service import is_subscription_active
+from app.subscriptions.service import is_publicly_listed
 from app.gestores.service import resolve_store_checkout_phones
 from app.utils.phone import phone_display
 from app.utils.store_slug import store_name_to_slug
@@ -250,7 +250,7 @@ async def get_store_page(store_ref: str, page_slug: str) -> MarketplaceStorePage
         raise ValueError("Página no encontrada.")
 
     seller = await _find_seller_by_store_ref(store_ref)
-    if not is_subscription_active(seller) or not is_profile_complete(seller):
+    if not is_publicly_listed(seller) or not is_profile_complete(seller):
         raise ValueError("Página no encontrada.")
 
     raw_pages = seller.get("store_pages")
@@ -291,7 +291,7 @@ async def get_store_page(store_ref: str, page_slug: str) -> MarketplaceStorePage
 async def get_store_public(store_ref: str) -> MarketplaceStorePublic:
     seller = await _find_seller_by_store_ref(store_ref)
 
-    if not is_subscription_active(seller):
+    if not is_publicly_listed(seller):
         raise ValueError("Tienda no encontrada.")
 
     if not is_profile_complete(seller):

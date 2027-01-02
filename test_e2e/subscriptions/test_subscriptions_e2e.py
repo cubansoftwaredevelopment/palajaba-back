@@ -115,3 +115,29 @@ class SubscriptionsE2ETests(unittest.TestCase):
         self.assertEqual(me_body["plan_tier"], "premium")
         self.assertTrue(me_body["has_product_discounts"])
         self.assertTrue(me_body["has_full_store_customization"])
+
+    def test_admin_revokes_active_subscription(self) -> None:
+        seller = seed_seller(plan_tier="standard")
+
+        with api_client() as client:
+            revoked = client.post(
+                f"/api/admin/registrations/{seller['seller_id']}/revoke-subscription",
+                headers=admin_auth_headers(),
+            )
+            me = client.get("/api/auth/me", headers=headers_for(seller))
+            catalog = client.get("/api/auth/me/catalog", headers=headers_for(seller))
+            again = client.post(
+                f"/api/admin/registrations/{seller['seller_id']}/revoke-subscription",
+                headers=admin_auth_headers(),
+            )
+
+        self.assertEqual(revoked.status_code, 200, revoked.text)
+        self.assertEqual(revoked.json()["status"], "expired")
+        self.assertEqual(me.status_code, 200, me.text)
+        self.assertFalse(me.json()["subscription_active"])
+        self.assertEqual(catalog.status_code, 403, catalog.text)
+        self.assertEqual(again.status_code, 400, again.text)
+
+        stored = load_seller(seller["seller_id"])
+        self.assertEqual(stored["status"], "expired")
+        self.assertLessEqual(stored["subscription_ends_at"], to_utc_naive(utc_now()))

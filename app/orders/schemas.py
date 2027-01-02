@@ -131,6 +131,25 @@ class DeliveryInfo(BaseModel):
         return self
 
 
+class DeliveryInfoPublic(BaseModel):
+    """Datos de entrega ya guardados. No reaplica la validación de alta."""
+
+    recipient_name: str = ""
+    address: str = ""
+    phone_primary: str = ""
+    phone_secondary: str | None = None
+    notes: str | None = None
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def keep_location_pair(self):
+        if (self.latitude is None) != (self.longitude is None):
+            self.latitude = None
+            self.longitude = None
+        return self
+
+
 class BuyerZone(BaseModel):
     province_id: str
     province_name: str
@@ -253,7 +272,7 @@ class OrderPublic(BaseModel):
     items: list[OrderItemPublic]
     subtotals: list[OrderSubtotalPublic]
     delivery_requested: bool
-    delivery: DeliveryInfo | None = None
+    delivery: DeliveryInfoPublic | None = None
     delivery_price: float | None = None
     delivery_currency: str | None = None
     payment_currency: str | None = None

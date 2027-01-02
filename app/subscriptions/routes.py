@@ -26,6 +26,17 @@ async def update_subscription(
 
 
 @router.post(
+    "/registrations/{registration_id}/revoke-subscription",
+    response_model=RegistrationPublic,
+)
+async def revoke_registration_subscription(
+    registration_id: str,
+    _: dict = Depends(require_admin),
+):
+    return await registration_service.revoke_subscription(registration_id)
+
+
+@router.post(
     "/registrations/{registration_id}/renew",
     response_model=RegistrationPublic,
 )

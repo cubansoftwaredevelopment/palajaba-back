@@ -25,7 +25,7 @@ admin_router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 
 @seller_router.get("/me/catalog", response_model=CatalogSummaryPublic)
-async def get_my_catalog(seller_payload: dict = Depends(require_seller)):
+async def get_my_catalog(seller_payload: dict = Depends(require_active_seller)):
     return await products_service.get_catalog_summary(seller_payload["seller_id"])
 
 
@@ -118,7 +118,7 @@ async def get_my_catalog_currencies(_seller_payload: dict = Depends(require_sell
 @seller_router.get("/me/catalog/products/search", response_model=CatalogProductSearchPublic)
 async def search_my_catalog_products(
     q: str = Query(default=""),
-    seller_payload: dict = Depends(require_seller),
+    seller_payload: dict = Depends(require_active_seller),
 ):
     return await products_service.search_seller_ordered_products(seller_payload["seller_id"], q)
 

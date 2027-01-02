@@ -4,7 +4,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 
-from app.auth.utils import require_customer, require_seller
+from app.auth.utils import require_active_seller, require_customer
 from app.orders import service as orders_service
 
 from . import services
@@ -238,7 +238,7 @@ async def download_customer_order_evidence(
 async def suggest_store_customers(
     q: str = Query(default="", max_length=80),
     limit: int = Query(default=8, ge=1, le=20),
-    seller_payload: dict = Depends(require_seller),
+    seller_payload: dict = Depends(require_active_seller),
 ):
     return await services.suggest_store_customers(seller_payload["seller_id"], q, limit=limit)
 
@@ -256,7 +256,7 @@ async def list_store_customers(
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     products: list[str] = Query(default=[]),
-    seller_payload: dict = Depends(require_seller),
+    seller_payload: dict = Depends(require_active_seller),
 ):
     return await services.list_store_customers(
         seller_payload["seller_id"],
@@ -280,7 +280,7 @@ async def list_store_customer_notices(
     limit: int = Query(default=10, ge=1, le=50),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
-    seller_payload: dict = Depends(require_seller),
+    seller_payload: dict = Depends(require_active_seller),
 ):
     return await services.list_store_customer_notices(
         seller_payload["seller_id"],
@@ -294,20 +294,20 @@ async def list_store_customer_notices(
 @router.post("/store/notices")
 async def send_store_customer_notice(
     payload: StoreCustomerNoticeRequest,
-    seller_payload: dict = Depends(require_seller),
+    seller_payload: dict = Depends(require_active_seller),
 ):
     return await services.send_store_customer_notice(seller_payload["seller_id"], payload)
 
 
 @router.get("/store/notice-sms")
-async def get_store_notice_sms(seller_payload: dict = Depends(require_seller)):
+async def get_store_notice_sms(seller_payload: dict = Depends(require_active_seller)):
     return await store_sms_service.get_seller_sms_balance(seller_payload["seller_id"])
 
 
 @router.post("/store/notice-sms/purchases")
 async def create_store_notice_sms_purchase(
     payload: StoreSmsPurchaseRequest,
-    seller_payload: dict = Depends(require_seller),
+    seller_payload: dict = Depends(require_active_seller),
 ):
     return await store_sms_service.create_sms_purchase(
         seller_id=seller_payload["seller_id"],
@@ -318,7 +318,7 @@ async def create_store_notice_sms_purchase(
 @router.get("/store/notice-sms/purchases/{purchase_id}")
 async def get_store_notice_sms_purchase(
     purchase_id: str,
-    seller_payload: dict = Depends(require_seller),
+    seller_payload: dict = Depends(require_active_seller),
 ):
     return await store_sms_service.get_sms_purchase(
         seller_id=seller_payload["seller_id"],

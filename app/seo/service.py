@@ -6,7 +6,7 @@ from xml.sax.saxutils import escape
 
 from app.database import get_registrations_collection
 from app.auth.seller_profile import is_profile_complete
-from app.subscriptions.service import is_subscription_active
+from app.subscriptions.service import is_publicly_listed
 from app.utils.reserved_store_slugs import is_reserved_store_slug
 from app.utils.store_slug import store_name_to_slug
 
@@ -36,7 +36,7 @@ async def list_indexable_store_entries() -> list[dict[str, Any]]:
     collection = get_registrations_collection()
     cursor = collection.find(
         {
-            "status": "approved",
+            "status": {"$in": ["approved", "expired"]},
             "deleted_at": None,
             "phone": {"$exists": True, "$nin": [None, ""]},
         },
@@ -56,7 +56,7 @@ async def list_indexable_store_entries() -> list[dict[str, Any]]:
 
     entries: list[dict[str, Any]] = []
     async for doc in cursor:
-        if not is_subscription_active(doc) or not is_profile_complete(doc):
+        if not is_publicly_listed(doc) or not is_profile_complete(doc):
             continue
 
         slug = doc.get("store_slug") or store_name_to_slug(str(doc.get("store_name", "")))

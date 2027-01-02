@@ -9,13 +9,14 @@ from pydantic import ValidationError
 
 from app.admin.pending_confirmations import INVALID_CONTACT_STATUS, pending_public
 from app.auth.schemas import RegisterRequest
-from app.orders.schemas import DeliveryInfo
+from app.database import get_orders_collection, get_pending_confirmations_collection
+from app.orders.schemas import DeliveryInfo, DeliveryInfoPublic
+from app.utils.datetime import to_utc_naive, utc_now
 from app.utils.email import INVALID_EMAIL_MESSAGE, is_disposable_email, normalize_permanent_email
 from app.utils.phone import normalize_phone_digits
-from test_e2e.auth.utils.fixtures import store_name, unique_email, unique_phone
-from test_e2e.utils.api import admin_auth_headers, api_client
+from test_e2e.auth.utils.fixtures import seed_seller, store_name, unique_email, unique_phone
+from test_e2e.utils.api import admin_auth_headers, api_client, seller_auth_headers
 from test_e2e.utils.database import mongo_configured, run_db
-from app.database import get_pending_confirmations_collection
 
 
 class ContactValidationTests(unittest.TestCase):
@@ -61,6 +62,14 @@ class ContactValidationTests(unittest.TestCase):
             DeliveryInfo(recipient_name="Ana", address="Calle 1", phone_primary="12345678")
         delivery = DeliveryInfo(recipient_name="Ana", address="Calle 1", phone_primary="51234567")
         self.assertEqual(delivery.phone_primary, "51234567")
+
+    def test_stored_delivery_phone_can_be_listed(self) -> None:
+        delivery = DeliveryInfoPublic(
+            recipient_name="Ana",
+            address="Calle 1",
+            phone_primary="05543595",
+        )
+        self.assertEqual(delivery.phone_primary, "05543595")
 
     def test_invalid_pending_contact_has_its_own_status(self) -> None:
         public = pending_public({
@@ -147,3 +156,52 @@ class ContactValidationE2ETests(unittest.TestCase):
             self.assertEqual(match["status_label"], INVALID_CONTACT_STATUS)
         finally:
             run_db(lambda: get_pending_confirmations_collection().delete_many({"email": email}))
+
+    def test_seller_orders_list_with_legacy_delivery_phone(self) -> None:
+        seller = seed_seller()
+        order_id = ObjectId()
+        now = to_utc_naive(utc_now())
+
+        async def seed_order() -> None:
+            await get_orders_collection().insert_one({
+                "_id": order_id,
+                "seller_id": seller["seller_id"],
+                "store_name": seller["store_name"],
+                "status": "completed",
+                "items": [{
+                    "product_id": str(ObjectId()),
+                    "name": "Arroz",
+                    "quantity": 1,
+                    "unit_price": 10,
+                    "currency": "CUP",
+                }],
+                "subtotals": [{"currency": "CUP", "amount": 10}],
+                "delivery_requested": True,
+                "delivery": {
+                    "recipient_name": "Ana",
+                    "address": "Calle 1",
+                    "phone_primary": "05543595",
+                    "phone_secondary": None,
+                    "notes": None,
+                },
+                "created_at": now,
+                "updated_at": now,
+                "completed_at": now,
+            })
+
+        try:
+            run_db(seed_order)
+            with api_client() as client:
+                listed = client.get(
+                    "/api/auth/me/orders",
+                    headers=seller_auth_headers(
+                        seller_id=seller["seller_id"],
+                        store_name=seller["store_name"],
+                    ),
+                )
+            self.assertEqual(listed.status_code, 200, listed.text)
+            match = next((item for item in listed.json()["items"] if item["id"] == str(order_id)), None)
+            self.assertIsNotNone(match)
+            self.assertEqual(match["delivery"]["phone_primary"], "05543595")
+        finally:
+            run_db(lambda: get_orders_collection().delete_one({"_id": order_id}))

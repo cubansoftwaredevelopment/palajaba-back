@@ -13,7 +13,7 @@ from app.marketplace.schemas import (
 )
 from app.products.sales_areas import product_covers_municipality
 from app.auth.seller_profile import is_profile_complete
-from app.subscriptions.service import is_subscription_active
+from app.subscriptions.service import is_publicly_listed
 from app.marketplace.products import _load_zone_product, _product_to_public
 from app.marketplace.queries import _catalog_product_name
 from app.marketplace.sellers import _build_marketplace_seller_context
@@ -170,7 +170,7 @@ def _jaba_product_eligible(
     if visible_seller_ids is not None:
         if seller_id not in visible_seller_ids:
             return "store_unavailable"
-    elif not is_subscription_active(seller) or not is_profile_complete(seller):
+    elif not is_publicly_listed(seller) or not is_profile_complete(seller):
         return "store_unavailable"
 
     if product.get("view_only"):

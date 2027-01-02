@@ -5,7 +5,7 @@ from typing import Any
 from app.database import get_catalog_products_collection, get_orders_collection
 from app.exchange_rates.service import get_cup_per_unit
 from app.auth.seller_profile import is_profile_complete
-from app.subscriptions.service import is_subscription_active
+from app.subscriptions.service import is_publicly_listed, is_subscription_active
 from app.utils.currency_conversion import convert_amount
 
 _EMPTY_COUNTS = {
@@ -81,17 +81,15 @@ def build_marketplace_visibility_notes(
     notes: list[str] = []
 
     status = doc.get("status")
-    if status != "approved":
-        if status == "expired":
-            notes.append("Suscripción vencida: la tienda no aparece en marketplace ni home.")
-        elif status == "pending":
+    if status not in {"approved", "expired"}:
+        if status == "pending":
             notes.append("Solicitud pendiente de aprobación.")
         elif status == "rejected":
             notes.append("Tienda rechazada.")
         return notes
 
-    if not is_subscription_active(doc):
-        notes.append("Suscripción inactiva o vencida.")
+    if status == "expired" or not is_subscription_active(doc):
+        notes.append("Suscripción vencida: el panel queda limitado hasta renovar.")
 
     if not doc.get("profile_photo_url"):
         notes.append("Falta foto de perfil.")
@@ -121,7 +119,7 @@ def build_marketplace_visibility_notes(
             f"{stats['unavailable']} producto(s) marcados como no disponibles."
         )
 
-    if business and published > 0 and is_subscription_active(doc) and is_profile_complete(doc):
+    if business and published > 0 and is_publicly_listed(doc) and is_profile_complete(doc):
         delivery_areas = doc.get("delivery_areas") or []
         delivery_names = [
             f"{area.get('municipality_name')} ({area.get('province_name')})"

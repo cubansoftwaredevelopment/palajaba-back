@@ -335,9 +335,17 @@ def is_subscription_active(
     return ends_at > reference
 
 
+def is_publicly_listed(doc: dict[str, Any]) -> bool:
+    """Tiendas aprobadas o vencidas pueden aparecer en el marketplace."""
+    if doc.get("deleted_at"):
+        return False
+    return doc.get("status") in {"approved", "expired"}
+
+
 def is_publicly_visible(doc: dict[str, Any], *, now: datetime | None = None) -> bool:
-    """Tiendas expiradas no deben aparecer en la vista pública."""
-    return is_subscription_active(doc, now=now)
+    """Una tienda vencida sigue visible si el perfil público está completo."""
+    del now
+    return is_publicly_listed(doc)
 
 
 def subscription_expired_detail(doc: dict[str, Any]) -> dict[str, Any]:
